@@ -10,6 +10,32 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+function Write-PatchStatus {
+	param(
+		[string]$Label,
+		[string]$Message,
+		[ConsoleColor]$Color = [ConsoleColor]::DarkGray
+	)
+
+	$prefix = "  {0,-12}" -f $Label
+	if ([Console]::IsOutputRedirected -or $env:NO_COLOR) {
+		Write-Host "$prefix$Message"
+	} else {
+		Write-Host $prefix -ForegroundColor $Color -NoNewline
+		Write-Host $Message
+	}
+}
+
+Write-Host ""
+Write-PatchStatus "BONGO CAT" "Auto Claimer / DLL patcher" Cyan
+Write-PatchStatus "------------" "------------------------------------------------"
+if ($ValidateOnly) {
+	Write-PatchStatus "CHECK" "Inspecting compatibility" Cyan
+} else {
+	Write-PatchStatus "PATCH" "Preparing auto claim" Cyan
+}
+Write-Host ""
+
 function Assert-PositiveFiniteSingle {
 	param(
 		[float]$Value,
@@ -323,9 +349,11 @@ if ($wasAlreadyPatched) {
 if ($ValidateOnly) {
 	$patchState = if ($wasAlreadyPatched) { "recognized existing patch" } else { "clean assembly" }
 	$assembly.Dispose()
-	Write-Host "Compatible: $($assemblyItem.FullName)"
-	Write-Host "State: $patchState"
-	Write-Host "Validated: BongoCat.Shop.Awake() ($($awakeReturns.Count) exits), required fields including Shop._openingChest, ShopItem.CanBuy(), and ShopItem.Buy()."
+	Write-PatchStatus "READY" "Compatible with this patcher" Green
+	Write-PatchStatus "File" $assemblyItem.FullName
+	Write-PatchStatus "State" $patchState
+	Write-PatchStatus "Validated" "Shop.Awake() ($($awakeReturns.Count) exits), required fields, CanBuy(), Buy()"
+	Write-Host ""
 	return
 }
 
@@ -441,13 +469,17 @@ try {
 	}
 }
 
-Write-Host "Patched and validated: $($assemblyItem.FullName)"
+Write-Host ""
+Write-PatchStatus "DONE" "Patched and validated" Green
+Write-PatchStatus "File" $assemblyItem.FullName
 if ($null -ne $backupPath) {
-	Write-Host "Backup: $backupPath"
+	Write-PatchStatus "Backup" $backupPath
 } elseif ($wasAlreadyPatched) {
-	Write-Host "Backup: unchanged (input already contained this patch)"
+	Write-PatchStatus "Backup" "Kept / input already contained this patch"
 } else {
-	Write-Host "Backup: unchanged (this clean DLL version was already backed up)"
+	Write-PatchStatus "Backup" "Kept / this clean DLL version was already backed up"
 }
-Write-Host "Schedules: $injectedScheduleCount added, $refreshedScheduleCount refreshed"
-Write-Host "Auto claim: direct ShopItem.Buy(), initial delays ${NormalInitialDelaySeconds}s/${EmoteInitialDelaySeconds}s, interval ${IntervalSeconds}s"
+Write-PatchStatus "Schedules" "$injectedScheduleCount added / $refreshedScheduleCount refreshed"
+Write-PatchStatus "First check" "Normal after ${NormalInitialDelaySeconds}s / emote after ${EmoteInitialDelaySeconds}s"
+Write-PatchStatus "Repeat" "Every ${IntervalSeconds}s / when ready and affordable"
+Write-Host ""

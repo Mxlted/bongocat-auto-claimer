@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 
 title BongoCat Auto Claimer Installer
-color 0B >nul 2>&1
+call :init_theme
 
 set "ROOT_DIR=%~dp0"
 set "SOURCE_DLL=%ROOT_DIR%Assembly-CSharp.dll"
@@ -163,36 +163,23 @@ exit /b 0
 
 :main_menu
 cls
+call :banner
+echo   %C_MUTED%LOCAL DLL%C_RESET%
+call :menu_item 1 "Patch + install + relaunch" "Patch the local DLL, deploy it, then start Bongo Cat."
+call :menu_item 2 "Install + relaunch" "Deploy the existing local patch, then start Bongo Cat."
+call :menu_item 3 "Install only" "Deploy the existing local patch and leave the game closed."
+echo   %C_MUTED%TOOLS%C_RESET%
+call :menu_item 4 "Patch only" "Patch the local DLL without installing it."
+call :menu_item 5 "Relaunch only" "Restart Bongo Cat without changing game files."
+call :menu_item 6 "Copy + patch + install" "Use the installed game DLL, patch it, and install without relaunching."
+call :menu_item 7 "Installed DLL tools" "Copy the latest game DLL and choose what happens next."
+call :rule
+echo   %C_ACCENT%[8]%C_RESET% Exit  %C_MUTED%/ Q%C_RESET%
 echo.
-echo   +============================================================+
-echo   ^|                                                            ^|
-echo   ^|              BongoCat Auto Claimer Installer               ^|
-echo   ^|                                                            ^|
-echo   +============================================================+
-echo.
-echo     1. Patch local DLL, install patch, relaunch
-echo        Refresh .\Assembly-CSharp.dll first, then deploy it.
-echo.
-echo     2. Install existing patch, relaunch
-echo        Copy the current .\Assembly-CSharp.dll into the game.
-echo.
-echo     3. Install existing patch only
-echo        Copy the current .\Assembly-CSharp.dll and leave BongoCat closed.
-echo.
-echo     4. Patch local DLL only
-echo        Update .\Assembly-CSharp.dll here and do not install.
-echo.
-echo     5. Relaunch only
-echo        Restart BongoCat.exe without installing files.
-echo.
-echo     6. Installed DLL tools
-echo        Grab the currently installed game DLL into this folder.
-echo.
-echo     7. Exit
-echo.
-echo   +------------------------------------------------------------+
-echo     Target:
-echo       %TARGET_DLL%
+call :file_status "Local DLL" "%SOURCE_DLL%"
+call :file_status "Game DLL " "%TARGET_DLL%"
+echo   %C_MUTED%Target%C_RESET%
+call :path "%TARGET_DLL%"
 echo.
 if not "%MENU_ERROR%"=="" (
     call :log WARN "%MENU_ERROR%"
@@ -200,11 +187,11 @@ if not "%MENU_ERROR%"=="" (
     set "MENU_ERROR="
 )
 set "MENU_CHOICE="
-set /P "MENU_CHOICE=  Select an action [1-7], then press Enter: "
+set /P "MENU_CHOICE=  %C_ACCENT%Choose [1-8]%C_RESET%  /  Enter to confirm: "
 if errorlevel 1 (
     if "%MENU_EMPTY_READ%"=="1" exit /b 1
     set "MENU_EMPTY_READ=1"
-    set "MENU_ERROR=No selection entered. Enter a number from 1 to 7."
+    set "MENU_ERROR=No selection entered. Enter a number from 1 to 8."
     goto :main_menu
 )
 set "MENU_EMPTY_READ="
@@ -230,46 +217,38 @@ if "%MENU_CHOICE%"=="5" (
     exit /b 0
 )
 if "%MENU_CHOICE%"=="6" (
+    call :select_action grab-patch-install-only
+    exit /b 0
+)
+if "%MENU_CHOICE%"=="7" (
     call :installed_dll_menu
     if errorlevel 2 goto :main_menu
     exit /b 0
 )
-if "%MENU_CHOICE%"=="7" exit /b 1
+if "%MENU_CHOICE%"=="8" exit /b 1
 if /I "%MENU_CHOICE%"=="Q" exit /b 1
 
-set "MENU_ERROR=Invalid selection. Enter a number from 1 to 7."
+set "MENU_ERROR=Invalid selection. Enter a number from 1 to 8."
 set "MENU_EMPTY_READ="
 goto :main_menu
 
 :installed_dll_menu
 cls
+call :banner
+echo   %C_BOLD%Installed DLL tools%C_RESET%
+echo   %C_MUTED%Start with the DLL from your current game installation.%C_RESET%
 echo.
-echo   +============================================================+
-echo   ^|                                                            ^|
-echo   ^|                 Installed DLL Tools                        ^|
-echo   ^|                                                            ^|
-echo   +============================================================+
+call :menu_item 1 "Copy only" "Bring the installed DLL into this folder."
+call :menu_item 2 "Copy + patch" "Create a local patch without installing it."
+call :menu_item 3 "Copy + patch + install + relaunch" "Refresh everything, then start Bongo Cat."
+call :menu_item 4 "Copy + patch + install" "Refresh everything and leave the game closed."
+call :rule
+echo   %C_ACCENT%[5]%C_RESET% Back  %C_MUTED%/ B / Q%C_RESET%
 echo.
-echo     1. Grab installed DLL only
-echo        Copy the game DLL into this script folder.
-echo.
-echo     2. Grab installed DLL, patch local DLL
-echo        Refresh .\Assembly-CSharp.dll, then patch it here.
-echo.
-echo     3. Grab installed DLL, patch, install, relaunch
-echo        Full update flow for a fresh game DLL.
-echo.
-echo     4. Grab installed DLL, patch, install only
-echo        Full update flow without relaunching BongoCat.
-echo.
-echo     5. Back
-echo.
-echo   +------------------------------------------------------------+
-echo     Installed DLL:
-echo       %TARGET_DLL%
-echo.
-echo     Local copy:
-echo       %SOURCE_DLL%
+echo   %C_MUTED%From / installed DLL%C_RESET%
+call :path "%TARGET_DLL%"
+echo   %C_MUTED%To / local copy%C_RESET%
+call :path "%SOURCE_DLL%"
 echo.
 if not "%INSTALLED_MENU_ERROR%"=="" (
     call :log WARN "%INSTALLED_MENU_ERROR%"
@@ -277,7 +256,7 @@ if not "%INSTALLED_MENU_ERROR%"=="" (
     set "INSTALLED_MENU_ERROR="
 )
 set "INSTALLED_MENU_CHOICE="
-set /P "INSTALLED_MENU_CHOICE=  Select an action [1-5], then press Enter: "
+set /P "INSTALLED_MENU_CHOICE=  %C_ACCENT%Choose [1-5]%C_RESET%  /  Enter to confirm: "
 if errorlevel 1 (
     if "%INSTALLED_MENU_EMPTY_READ%"=="1" exit /b 2
     set "INSTALLED_MENU_EMPTY_READ=1"
@@ -395,8 +374,8 @@ set "ERROR_MESSAGE="
 set "ERROR_DETAIL="
 
 call :banner
-call :log INFO "Action"
-echo       %ACTION_TITLE%
+echo   %C_BOLD%%ACTION_TITLE%%C_RESET%
+echo.
 call :show_action_plan
 
 if "%GRAB_INSTALLED%"=="1" (
@@ -517,47 +496,25 @@ call :log OK "Verification passed"
 goto :done
 
 :show_action_plan
-if "%GRAB_INSTALLED%"=="1" (
-    call :log INFO "Grab installed DLL"
-    echo       Enabled
-    call :log INFO "Installed DLL"
-    call :path "%TARGET_DLL%"
-) else (
-    call :log INFO "Grab installed DLL"
-    echo       Skipped
-)
-
-call :log INFO "Local DLL"
+echo   %C_MUTED%ACTION PLAN%C_RESET%
+call :plan_step "%GRAB_INSTALLED%" "Copy installed DLL"
+call :plan_step "%PATCH_FIRST%" "Patch local DLL"
+call :plan_step "%INSTALL_PATCH%" "Install patch"
+call :plan_step "%RELAUNCH_AFTER%" "Relaunch game"
+echo.
+echo   %C_MUTED%Local DLL%C_RESET%
 call :path "%SOURCE_DLL%"
-
-if "%INSTALL_PATCH%"=="1" (
-    call :log INFO "Target DLL"
+if "%GRAB_INSTALLED%"=="1" (
+    echo   %C_MUTED%Installed DLL%C_RESET%
     call :path "%TARGET_DLL%"
-)
-
-if "%PATCH_FIRST%"=="1" (
-    call :log INFO "Patch step"
-    echo       Enabled
 ) else (
-    call :log INFO "Patch step"
-    echo       Skipped
+    if "%INSTALL_PATCH%"=="1" (
+        echo   %C_MUTED%Target DLL%C_RESET%
+        call :path "%TARGET_DLL%"
+    )
 )
-
-if "%INSTALL_PATCH%"=="1" (
-    call :log INFO "Install step"
-    echo       Enabled
-) else (
-    call :log INFO "Install step"
-    echo       Skipped
-)
-
-if "%RELAUNCH_AFTER%"=="1" (
-    call :log INFO "Relaunch"
-    echo       Enabled
-) else (
-    call :log INFO "Relaunch"
-    echo       Skipped
-)
+call :rule
+echo.
 exit /b 0
 
 :usage
@@ -667,7 +624,7 @@ call :log WARN "Administrator permissions may be required"
 
 :prompt_elevate_choice
 set "ELEVATE_CHOICE="
-set /P "ELEVATE_CHOICE=[PROMPT] Relaunch this action as administrator? [Y/N], then press Enter: "
+set /P "ELEVATE_CHOICE=  %C_WARN%Administrator access%C_RESET%  /  Relaunch this action? [Y/N]: "
 if errorlevel 1 (
     if "%ELEVATE_EMPTY_READ%"=="1" exit /b 0
     set "ELEVATE_EMPTY_READ=1"
@@ -711,12 +668,14 @@ exit /b %EXIT_CODE%
 
 :fail
 echo.
+call :rule
 call :log ERR "%ERROR_MESSAGE%"
 if not "%ERROR_DETAIL%"=="" call :path "%ERROR_DETAIL%"
 exit /b 1
 
 :done
 echo.
+call :rule
 call :log OK "%DONE_MESSAGE%"
 if "%GRAB_INSTALLED%"=="1" (
     call :log INFO "Installed DLL"
@@ -762,27 +721,90 @@ exit /b 0
 
 :banner
 echo.
-echo +------------------------------------------------------------+
-echo ^| BongoCat Auto Claimer Installer                           ^|
-echo ^| patch deploy + process restart                            ^|
-echo +------------------------------------------------------------+
+echo   %C_ACCENT% /\_/\%C_RESET%    %C_BOLD%B O N G O   C A T%C_RESET%
+echo   %C_ACCENT%( o.o )%C_RESET%   Auto Claimer
+echo   %C_ACCENT%  / \%C_RESET%     %C_MUTED%Patch. Install. All set.%C_RESET%
+echo.
+call :rule
 echo.
 exit /b 0
 
 :log
-echo [%~1] %~2
+set "LOG_COLOR=%C_MUTED%"
+if /I "%~1"=="RUN" set "LOG_COLOR=%C_ACCENT%"
+if /I "%~1"=="OK" set "LOG_COLOR=%C_OK%"
+if /I "%~1"=="WARN" set "LOG_COLOR=%C_WARN%"
+if /I "%~1"=="ERR" set "LOG_COLOR=%C_ERR%"
+echo   %LOG_COLOR%[%~1]%C_RESET%  %~2
 exit /b 0
 
 :path
-echo       "%~1"
+echo     %C_MUTED%"%~1"%C_RESET%
+exit /b 0
+
+:rule
+echo   %C_MUTED%--------------------------------------------------------------%C_RESET%
+exit /b 0
+
+:menu_item
+echo   %C_ACCENT%[%~1]%C_RESET% %C_BOLD%%~2%C_RESET%
+echo       %C_MUTED%%~3%C_RESET%
+echo.
+exit /b 0
+
+:file_status
+if exist "%~2" (
+    echo   %C_MUTED%%~1%C_RESET%  %C_OK%Found%C_RESET%
+) else (
+    echo   %C_MUTED%%~1%C_RESET%  %C_WARN%Missing%C_RESET%
+)
+exit /b 0
+
+:plan_step
+if "%~1"=="1" (
+    echo     %C_ACCENT%[+]%C_RESET% %~2
+) else (
+    echo     %C_MUTED%[-] %~2 / skip%C_RESET%
+)
+exit /b 0
+
+:init_theme
+rem Keep classic consoles and NO_COLOR output readable without escape codes.
+set "C_RESET="
+set "C_BOLD="
+set "C_MUTED="
+set "C_ACCENT="
+set "C_OK="
+set "C_WARN="
+set "C_ERR="
+if defined NO_COLOR exit /b 0
+if defined WT_SESSION goto :enable_theme
+if defined ANSICON goto :enable_theme
+if /I "%ConEmuANSI%"=="ON" goto :enable_theme
+exit /b 0
+
+:enable_theme
+for /F "delims=" %%E in ('echo prompt $E ^| cmd /d /q') do set "BCA_ESC=%%E"
+set "BCA_ESC=%BCA_ESC:~0,1%"
+set "C_RESET=%BCA_ESC%[0m"
+set "C_BOLD=%BCA_ESC%[1m"
+set "C_MUTED=%BCA_ESC%[90m"
+set "C_ACCENT=%BCA_ESC%[96m"
+set "C_OK=%BCA_ESC%[92m"
+set "C_WARN=%BCA_ESC%[93m"
+set "C_ERR=%BCA_ESC%[91m"
 exit /b 0
 
 :return_to_menu
 echo.
 set "RETURN_CHOICE="
-set /P "RETURN_CHOICE=  Press Enter to return to the menu..."
+set /P "RETURN_CHOICE=  %C_ACCENT%Enter%C_RESET%  /  Back to menu "
 exit /b 0
 
 :maybe_pause
-if not "%NO_PAUSE%"=="1" pause
+if not "%NO_PAUSE%"=="1" (
+    echo.
+    echo   %C_MUTED%Press any key to close.%C_RESET%
+    pause >nul
+)
 exit /b 0
