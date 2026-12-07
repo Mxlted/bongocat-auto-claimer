@@ -3,12 +3,24 @@ param(
 	[float]$IntervalSeconds = 5.0,
 	[float]$NormalInitialDelaySeconds = 1.0,
 	[float]$EmoteInitialDelaySeconds = 2.0,
-	[string]$CecilPath = (Join-Path $PSScriptRoot "ilspycmd\tools\net10.0\any\Mono.Cecil.dll"),
-	[switch]$ValidateOnly
+	[string]$CecilPath,
+	[switch]$ValidateOnly,
+	[switch]$ReportJson
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ($ReportJson) {
+	[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+}
+trap {
+	if ($ReportJson) {
+		[Console]::Error.WriteLine($_.Exception.Message)
+		exit 1
+	}
+	break
+}
 
 function Write-PatchStatus {
 	param(
@@ -17,6 +29,7 @@ function Write-PatchStatus {
 		[ConsoleColor]$Color = [ConsoleColor]::DarkGray
 	)
 
+	if ($ReportJson) { return }
 	$prefix = "  {0,-12}" -f $Label
 	if ([Console]::IsOutputRedirected -or $env:NO_COLOR) {
 		Write-Host "$prefix$Message"
@@ -52,9 +65,17 @@ Assert-PositiveFiniteSingle -Value $NormalInitialDelaySeconds -Name "NormalIniti
 Assert-PositiveFiniteSingle -Value $EmoteInitialDelaySeconds -Name "EmoteInitialDelaySeconds"
 
 $assemblyItem = Get-Item -LiteralPath $AssemblyPath
+if (-not $CecilPath) {
+	$packageCache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget/packages' }
+	$framework = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'net40' } else { 'netstandard2.0' }
+	$CecilPath = Join-Path $packageCache "mono.cecil/0.11.6/lib/$framework/Mono.Cecil.dll"
+	if (-not (Test-Path -LiteralPath $CecilPath)) {
+		throw "Mono.Cecil was not found at '$CecilPath'. Run 'dotnet restore .\src\PatchStudio\PatchStudio.csproj' from the repository root, or supply -CecilPath."
+	}
+}
 $cecilItem = Get-Item -LiteralPath $CecilPath
 
-Add-Type -Path $cecilItem.FullName
+Add-Type -LiteralPath $cecilItem.FullName
 
 function Get-SingleType {
 	param(
@@ -291,6 +312,7 @@ $readerParameters.InMemory = $true
 
 $assembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($assemblyItem.FullName, $readerParameters)
 $module = $assembly.MainModule
+$buildId = $module.Mvid.ToString()
 
 $shop = Get-SingleType $module "BongoCat.Shop"
 $shopItem = Get-SingleType $module "BongoCat.ShopItem"
@@ -347,6 +369,27 @@ if ($wasAlreadyPatched) {
 }
 
 if ($ValidateOnly) {
+	if ($ReportJson) {
+		$report = [ordered]@{ BuildId = $buildId; Patched = $wasAlreadyPatched; Verified = $false; Timing = $null }
+		if ($wasAlreadyPatched) {
+			$schedule = $existingSchedules[0]
+			$report.Timing = @{
+				Interval = [float]$schedule.Interval.Operand
+				Normal = [float]$schedule.NormalDelay.Operand
+				Emote = [float]$schedule.EmoteDelay.Operand
+			}
+			# Earlier recognized revisions can be refreshed, but only fully verified files can be imported.
+			try {
+				Assert-PatchedAssembly $assemblyItem.FullName $report.Timing.Normal $report.Timing.Emote $report.Timing.Interval
+				$report.Verified = $true
+			} catch {
+				$report.Verified = $false
+			}
+		}
+		$assembly.Dispose()
+		$report | ConvertTo-Json -Compress
+		return
+	}
 	$patchState = if ($wasAlreadyPatched) { "recognized existing patch" } else { "clean assembly" }
 	$assembly.Dispose()
 	Write-PatchStatus "READY" "Compatible with this patcher" Green
@@ -358,9 +401,11 @@ if ($ValidateOnly) {
 }
 
 if (-not $wasAlreadyPatched) {
+	# Windows PowerShell 5.1 needs integer operands for this UInt16-backed flags enum.
+	$methodFlags = [int][Mono.Cecil.MethodAttributes]::Private -bor [int][Mono.Cecil.MethodAttributes]::HideBySig
 	$autoClaimTick = [Mono.Cecil.MethodDefinition]::new(
 		"AutoClaimTick",
-		[Mono.Cecil.MethodAttributes]::Private -bor [Mono.Cecil.MethodAttributes]::HideBySig,
+		[Mono.Cecil.MethodAttributes]$methodFlags,
 		$module.TypeSystem.Void
 	)
 	[void]$shop.Methods.Add($autoClaimTick)
@@ -470,6 +515,13 @@ try {
 }
 
 Write-Host ""
+if ($ReportJson) {
+	[ordered]@{
+		BuildId = $buildId; Patched = $true; Verified = $true; WasPatched = $wasAlreadyPatched
+		Timing = @{ Interval = $IntervalSeconds; Normal = $NormalInitialDelaySeconds; Emote = $EmoteInitialDelaySeconds }
+	} | ConvertTo-Json -Compress
+	return
+}
 Write-PatchStatus "DONE" "Patched and validated" Green
 Write-PatchStatus "File" $assemblyItem.FullName
 if ($null -ne $backupPath) {

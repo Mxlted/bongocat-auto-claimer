@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>BongoCatPatchStudio</AssemblyName>
+    <RootNamespace>PatchStudio</RootNamespace>
+    <Product>Bongo Cat Patch Studio</Product>
+    <AssemblyTitle>Bongo Cat Patch Studio</AssemblyTitle>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\studio.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <InternalsVisibleTo Include="PatchStudio.Smoke" />
+    <Resource Include="Assets\bongo-studio.png;Assets\studio.ico;Assets\Fonts\*.ttf" />
+    <EmbeddedResource Include="Assets\Fonts\OFL.txt" LogicalName="Licenses.DMSans" />
+    <EmbeddedResource Include="Assets\Cecil-LICENSE.txt" LogicalName="Licenses.MonoCecil" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" GeneratePathProperty="true" ExcludeAssets="all" />
+    <!-- The child Windows PowerShell process needs the .NET Framework build of Cecil. -->
+    <EmbeddedResource Include="$(PkgMono_Cecil)\lib\net40\Mono.Cecil.dll" LogicalName="Worker.Mono.Cecil.dll" />
+    <EmbeddedResource Include="..\..\tools\PatchAutoClaim.ps1" LogicalName="Worker.PatchAutoClaim.ps1" />
+  </ItemGroup>
+</Project>

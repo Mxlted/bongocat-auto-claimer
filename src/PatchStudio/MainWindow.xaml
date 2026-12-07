@@ -1,0 +1,181 @@
+<Window x:Class="PatchStudio.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Bongo Cat Patch Studio" Icon="Assets/studio.ico"
+        Width="1020" Height="700" MinWidth="620" MinHeight="440" WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Canvas}" Foreground="{StaticResource Ink}" FontFamily="{StaticResource Sans}"
+        FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        Loaded="WindowLoaded" Closing="WindowClosing" Closed="WindowClosed" SizeChanged="WindowResized">
+  <Grid Background="{StaticResource Canvas}">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <Border BorderBrush="#29363B" BorderThickness="0,0,0,1" Background="#141E23" Padding="32,13">
+      <DockPanel MaxWidth="1210">
+        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+          <Image Source="{StaticResource StudioMark}" Width="38" Height="38" Margin="0,0,11,0"/>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="Bongo Cat" FontWeight="Bold" FontSize="17" LineHeight="20" LineStackingStrategy="BlockLineHeight"/>
+            <TextBlock Text="Patch Studio" Foreground="{StaticResource Muted}" FontSize="12"/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" KeyboardNavigation.TabNavigation="Continue">
+          <RadioButton x:Name="PatcherNav" Style="{StaticResource Nav}" GroupName="Pages" Checked="Navigate" Tag="patcher" AutomationProperties.Name="Patcher">
+            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Patch}" Margin="0,0,7,0"/>
+              <AccessText Text="_Patcher"/></StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="ToolsNav" Style="{StaticResource Nav}" GroupName="Pages" Checked="Navigate" Tag="tools" Margin="4,0" AutomationProperties.Name="File tools">
+            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Files}" Margin="0,0,7,0"/>
+              <AccessText Text="File _tools"/></StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="ActivityNav" Style="{StaticResource Nav}" GroupName="Pages" Checked="Navigate" Tag="activity" AutomationProperties.Name="Activity">
+            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Activity}" Margin="0,0,7,0"/>
+              <AccessText Text="_Activity"/></StackPanel>
+          </RadioButton>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <ProgressBar x:Name="BusyLine" Height="2" VerticalAlignment="Bottom" IsIndeterminate="True" Foreground="{StaticResource Mint}" Background="Transparent" BorderThickness="0" Visibility="Collapsed" IsHitTestVisible="False"/>
+    <ScrollViewer x:Name="PageScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+      <Grid MaxWidth="1274" Margin="32,24,32,22">
+        <StackPanel x:Name="PatcherPage">
+          <Border CornerRadius="15" Background="#152D30" BorderThickness="1" BorderBrush="#32514F">
+            <Grid MinHeight="194">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="1.35*"/><ColumnDefinition Width="*" MaxWidth="352"/></Grid.ColumnDefinitions>
+              <Border Grid.ColumnSpan="2" CornerRadius="15" Opacity="0.45">
+                <Border.Background><DrawingBrush TileMode="Tile" ViewportUnits="Absolute" Viewport="0,0,26,26" ViewboxUnits="Absolute" Viewbox="0,0,26,26">
+                  <DrawingBrush.Drawing><GeometryDrawing Geometry="M0,26 V0 H26"><GeometryDrawing.Pen><Pen Thickness="1" Brush="#304748"/></GeometryDrawing.Pen></GeometryDrawing></DrawingBrush.Drawing>
+                </DrawingBrush></Border.Background>
+              </Border>
+              <Border Grid.Column="1" CornerRadius="0,14,14,0" RenderOptions.BitmapScalingMode="HighQuality">
+                <Border.Background><ImageBrush ImageSource="Assets/bongo-studio.png" Stretch="UniformToFill" AlignmentY="Center"/></Border.Background>
+                <Border.OpacityMask><LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                  <GradientStop Color="Transparent" Offset="0"/><GradientStop Color="Black" Offset="0.22"/>
+                </LinearGradientBrush></Border.OpacityMask>
+              </Border>
+              <StackPanel Margin="26,19,4,20" VerticalAlignment="Center">
+                <Border x:Name="Badge" Background="#233E39" HorizontalAlignment="Left" Padding="10,4" CornerRadius="12">
+                  <StackPanel Orientation="Horizontal"><Ellipse x:Name="BadgeDot" Fill="{StaticResource Mint}" Width="6" Height="6" Margin="0,0,7,0"/>
+                    <TextBlock x:Name="BadgeText" Text="Checking installation" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Mint}"/>
+                  </StackPanel>
+                </Border>
+                <TextBlock x:Name="HeroTitle" Text="Auto-claim patch" FontSize="43" FontWeight="Bold" Margin="0,6,0,2"/>
+                <TextBlock Text="Claim normal and emote chests automatically while Bongo Cat runs." FontSize="15" Foreground="#C5D6D3" TextWrapping="Wrap" MaxWidth="398" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <Grid x:Name="Cards" Margin="0,18,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border x:Name="InstallCard" Grid.Column="0" Style="{StaticResource Card}">
+              <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <DockPanel>
+                  <Button x:Name="RefreshButton" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Click="RefreshClick" ToolTip="Refresh installation" AutomationProperties.Name="Refresh installation">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource I.Refresh}" Width="14" Height="14"/>
+                  </Button>
+                  <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Tile}" Margin="0,0,10,0"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Folder}"/></Border>
+                    <TextBlock Text="Game installation" Style="{StaticResource SectionTitle}"/></StackPanel>
+                </DockPanel>
+                <StackPanel Grid.Row="1" Margin="0,16,0,16">
+                  <TextBlock x:Name="FolderLabel" Style="{StaticResource Label}" Text="Game folder"/>
+                  <TextBlock x:Name="FolderPath" Margin="0,4,0,12" Style="{StaticResource Hint}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40" Text="Checking Steam libraries…"/>
+                  <Button x:Name="BrowseButton" HorizontalAlignment="Left" Padding="12,6" Click="BrowseClick" AutomationProperties.Name="Choose game folder">
+                    <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Folder}" Width="13" Height="13" Margin="0,0,7,0"/>
+                      <AccessText x:Name="BrowseLabel" Text="Choose folder"/></StackPanel>
+                  </Button>
+                </StackPanel>
+                <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                  <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Shield}" Stroke="{StaticResource Quiet}" Width="14" Height="14" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="BackupText" Style="{StaticResource Hint}" FontSize="12" Text="Original DLL backup"/></StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+
+            <Border x:Name="TimingCard" Grid.Column="2" Style="{StaticResource Card}">
+              <StackPanel>
+                <DockPanel>
+                  <Button x:Name="ResetButton" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="Reset" Click="ResetClick" ToolTip="Reset to 5, 1 and 2 seconds" AutomationProperties.Name="Reset claim timing"/>
+                  <StackPanel Orientation="Horizontal"><Border Style="{StaticResource Tile}" Background="#3B332B" Margin="0,0,10,0"><Path Style="{StaticResource Icon}" Stroke="{StaticResource Amber}" Data="{StaticResource I.Time}"/></Border>
+                    <TextBlock Text="Claim timing" Style="{StaticResource SectionTitle}"/></StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,17,0,15">
+                  <TextBox x:Name="IntervalBox" DockPanel.Dock="Right" Width="78" Style="{StaticResource Seconds}" TextChanged="TimingChanged" AutomationProperties.Name="Repeat interval in seconds"/>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                    <TextBlock Text="Repeat interval" Style="{StaticResource Label}"/>
+                    <TextBlock Text="Time between claim checks" Style="{StaticResource Hint}" FontSize="12" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <StackPanel><TextBlock Text="Normal chest delay" Style="{StaticResource Label}" Margin="0,0,0,5"/>
+                    <TextBox x:Name="NormalBox" Style="{StaticResource Seconds}" TextChanged="TimingChanged" AutomationProperties.Name="Normal chest initial delay in seconds"/></StackPanel>
+                  <StackPanel Grid.Column="2"><TextBlock Text="Emote chest delay" Style="{StaticResource Label}" Margin="0,0,0,5"/>
+                    <TextBox x:Name="EmoteBox" Style="{StaticResource Seconds}" TextChanged="TimingChanged" AutomationProperties.Name="Emote chest initial delay in seconds"/></StackPanel>
+                </Grid>
+                <TextBlock x:Name="TimingHint" Text="Delays apply to the first check for each chest." Style="{StaticResource Hint}" FontSize="12" Margin="0,9,0,0"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </StackPanel>
+
+        <StackPanel x:Name="ToolsPage" Visibility="Collapsed">
+          <TextBlock Text="File tools" Style="{StaticResource PageTitle}"/>
+          <TextBlock Text="Work with individual DLLs or recover your game installation." Style="{StaticResource Hint}" FontSize="15" Margin="0,3,0,20"/>
+          <Border Style="{StaticResource Card}" Padding="18,4">
+            <ItemsControl x:Name="ToolRows"><ItemsControl.ItemTemplate><DataTemplate>
+              <Border Padding="2,14" BorderThickness="{Binding Divider}" BorderBrush="{StaticResource Line}">
+                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource Tile}" Background="#26373B" VerticalAlignment="Center" Margin="0,0,13,0"><Path Style="{StaticResource Icon}" Data="{Binding Icon}"/></Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,18,0"><TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="15"/><TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
+                  <Button Grid.Column="2" VerticalAlignment="Center" Content="{Binding Label}" IsEnabled="{Binding Enabled}" Click="ToolClick" Tag="{Binding Key}" MinWidth="88" AutomationProperties.Name="{Binding Title}"/>
+                </Grid>
+              </Border>
+            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </Border>
+        </StackPanel>
+
+        <StackPanel x:Name="ActivityPage" Visibility="Collapsed">
+          <DockPanel>
+            <Button x:Name="CopyActivity" DockPanel.Dock="Right" VerticalAlignment="Center" Click="CopyClick" AutomationProperties.Name="Copy activity log">
+              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Copy}" Width="13" Height="13" Margin="0,0,7,0"/><AccessText Text="Copy log"/></StackPanel>
+            </Button>
+            <StackPanel><TextBlock Text="Activity" Style="{StaticResource PageTitle}"/><TextBlock Text="Checks and file changes from this session." Style="{StaticResource Hint}" FontSize="15" Margin="0,3,0,0"/></StackPanel>
+          </DockPanel>
+          <Border Margin="0,20,0,0" Style="{StaticResource Card}" Padding="18,3">
+            <Grid>
+              <TextBlock x:Name="EmptyActivity" Text="Activity will appear here after the first check." Style="{StaticResource Hint}" Margin="4,16"/>
+              <ItemsControl x:Name="LogRows"><ItemsControl.ItemTemplate><DataTemplate>
+                <Border Padding="0,12" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+                  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Path Style="{StaticResource Icon}" Data="{Binding Icon}" Stroke="{Binding Color}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                    <StackPanel Grid.Column="1"><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" Margin="0,3,0,0"/></StackPanel>
+                    <TextBlock Grid.Column="2" Text="{Binding Time}" Foreground="{StaticResource Quiet}" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Top"/>
+                  </Grid>
+                </Border>
+              </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+
+    <Border x:Name="Notice" Grid.Row="2" Background="#1B322F" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="32,7" Visibility="Collapsed">
+      <DockPanel MaxWidth="1210">
+        <Button x:Name="DismissNotice" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Click="DismissClick" AutomationProperties.Name="Dismiss notification" ToolTip="Dismiss"><Path Style="{StaticResource Icon}" Data="{StaticResource I.Close}" Width="12" Height="12"/></Button>
+        <Path x:Name="NoticeIcon" DockPanel.Dock="Left" Style="{StaticResource Icon}" Stroke="{StaticResource Mint}" Data="{StaticResource I.Info}" Margin="0,0,9,0"/>
+        <TextBlock x:Name="NoticeText" FontSize="13" TextWrapping="Wrap" MaxHeight="62" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+    </Border>
+    <Border x:Name="ActionBar" Grid.Row="3" Padding="32,16" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#152025">
+      <DockPanel MaxWidth="1210">
+        <Button x:Name="ApplyButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="ApplyClick" AutomationProperties.Name="Apply patch">
+          <StackPanel Orientation="Horizontal"><AccessText x:Name="ApplyLabel" Text="Apply patch"/><Path Style="{StaticResource Icon}" Data="{StaticResource I.Arrow}" Width="16" Height="16" Margin="14,0,0,0"/></StackPanel>
+        </Button>
+        <CheckBox x:Name="LaunchSwitch" Style="{StaticResource Switch}" HorizontalAlignment="Left" VerticalAlignment="Center" Checked="LaunchChanged" Unchecked="LaunchChanged" AutomationProperties.Name="Launch Bongo Cat after patching">
+          <StackPanel><TextBlock Text="Launch after patching" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="A running game closes before installation." Style="{StaticResource Hint}" FontSize="12" Margin="0,2,14,0"/></StackPanel>
+        </CheckBox>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

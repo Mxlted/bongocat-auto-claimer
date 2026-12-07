@@ -2,19 +2,17 @@
 OLD-README.md
 NEWER-README.md
 
-# DLL backups
+# Local game files, working copies, and backups
+/BongoCat/
+/Assembly-CSharp.dll
+/decompiled/
 *.bak
-Assembly-CSharp.dll.pre-*.bak
 
-# Downloaded tool cache
-tools/ilspycmd/
-tools/**/*.nupkg
-
-# Decompiler/build scratch output
-decompiled/
+# Build output
 *.pdb
 bin/
 obj/
+/dist/
 
 # Editor and OS noise
 .vs/

@@ -1,111 +1,72 @@
-# Bongo Cat Auto Chest Claimer
+# Bongo Cat Patch Studio
 
-A lightweight patched `Assembly-CSharp.dll` for Bongo Cat that auto-claims available chests without synthetic mouse input, UI clicking, or per-frame polling.
+A Windows desktop patcher for Bongo Cat’s auto chest claimer. It finds the game in your Steam libraries, checks the installed DLL, and lets you set when normal and emote chests are claimed.
 
-## What It Does
+![Bongo Cat Patch Studio with the game detected and claim timing ready to edit](docs/patch-studio.png)
 
-This patch adds a small scheduled claim tick to `BongoCat.Shop`.
+## Run the patcher
 
-Instead of calling the game's `OnClick()` handler or checking every frame, the patch uses Unity's `InvokeRepeating()` to run a direct claim check every 5 seconds. When a chest is ready and affordable, it calls the game's normal `ShopItem.Buy()` method.
+Download and open **BongoCatPatchStudio.exe** on Windows x64. The portable build includes its .NET desktop runtime, patch script, and Mono.Cecil. It uses Windows PowerShell 5.1 and runs without ILSpyCmd. [Download for Windows x64](https://github.com/Mxlted/bongocat-auto-claimer/releases/latest/download/BongoCatPatchStudio.exe)
 
-Equivalent C#:
+1. Check the **Game installation** folder. Use **Change folder** to select a different Bongo Cat installation. The picker also accepts its `BongoCat_Data` or `Managed` folder.
+2. Set the **Repeat interval**, **Normal chest delay**, and **Emote chest delay**. The defaults are 5, 1, and 2 seconds respectively. Fractional seconds are supported.
+3. Choose whether to **Launch after patching**, then select **Apply patch**. Patch Studio asks a running copy of the selected game to close before installing. If the game stays open, quit it from its tray menu and retry.
+4. **Patch installed** confirms that the game DLL contains the verified patch. You can close Patch Studio while playing.
 
-```csharp
-private void AutoClaimTick()
-{
-    if (ChestIsReady && !_openingChest && _shopItem != null && _shopItem.CanBuy())
-    {
-        _shopItem.Buy();
-    }
-}
-```
+To change an existing schedule, edit its timings and choose **Update patch**. After a Steam update, use **Refresh installation** to check the new DLL. Folder selection, timing preferences, and the launch option are saved under `%LOCALAPPDATA%\BongoCatPatchStudio\settings.json`. Opening an already patched installation shows its actual timing values.
 
-## Why This Version
+## File tools and recovery
 
-The older `TimerUpdate()` patch was stable and claimed quickly, but it changed more of the game's original coroutine logic.
+| Tool | Use |
+| --- | --- |
+| Check a DLL | Check a standalone game assembly and read the timings of a recognized patch. |
+| Build a patched copy | Choose a source DLL and a destination. The copy uses the timings from **Patcher**. |
+| Export installed DLL | Save a verified copy of the assembly currently in the game folder. |
+| Install patched DLL | Install a verified patched file with the same module build ID as the installed assembly. |
+| Restore original DLL | Replace the installed patch with a matching original backup. The confirmation shows the exact backup path. |
+| Relaunch Bongo Cat | Start or restart the selected installation. |
 
-The newer throttled `Update()` patch felt better in Bongo Cat, but it still added a Unity frame callback and used `OnClick()`, which can trigger UI click behavior such as shake animations.
+Patch Studio writes to a temporary copy, reopens it to verify the patch, and replaces the destination only after verification. The first clean game DLL is backed up beside the original as `Assembly-CSharp.dll.pre-autoclaim.bak`. When another clean build needs a backup, a hash suffix distinguishes it. Restore also recognizes compatible `.original.bak` files from the terminal installer.
 
-This version keeps the original timer coroutine intact and avoids the click handler entirely:
+If an installation was already patched and has no matching clean backup, Steam’s **Verify integrity of game files** can recover the current original. **Activity** shows the session’s checks, file changes, backup paths, and errors. **Copy log** copies that history.
 
-- No synthetic mouse clicks
-- No `OnClick()` auto-claim path
-- No per-frame `Update()` polling
-- No repeated UI shake/flash attempts while unavailable
-- Normal and emote chests are staggered to avoid simultaneous claims
+## How auto-claim works
 
-## Behavior
+The patch schedules `BongoCat.Shop.AutoClaimTick()` using Unity’s `InvokeRepeating()`. A tick calls the game’s existing `ShopItem.Buy()` flow when a chest is ready, the shop item is affordable, and a chest opening is not already in progress. This also covers chests gifted by lobby members. The separate initial delays stagger normal and emote chest checks. The game keeps its original timer coroutine and Steam handling.
 
-- Normal chest first checks after 1 second
-- Emote chest first checks after 2 seconds
-- Both shops recheck every 5 seconds
-- Claims only when `ChestIsReady` is true
-- Skips a tick while the game is already opening a chest (`_openingChest`), including chests gifted by lobby members
-- Claims only when `_shopItem.CanBuy()` is true
-- Uses the game's existing `ShopItem.Buy()` flow, including Steam/server handling
+## Build from source
 
-## Files
-
-| File | Description |
-|------|-------------|
-| `Assembly-CSharp.dll` | Patched DLL to copy into Bongo Cat |
-| `tools/PatchAutoClaim.ps1` | Mono.Cecil patcher used to validate, inject, or refresh the auto-claim logic |
-| `.gitignore` | Keeps local reference docs, backups, and downloaded tooling out of commits |
-
-Local backups and reference notes are intentionally not part of the repo.
-
-## Installation
-
-1. Close Bongo Cat.
-2. Find the game install folder in Steam.
-3. Open `BongoCat_Data\Managed\`.
-4. Back up the original `Assembly-CSharp.dll`.
-5. Copy this repo's patched `Assembly-CSharp.dll` into `BongoCat_Data\Managed\`.
-6. Launch Bongo Cat.
-
-Typical Steam path:
-
-```text
-Steam\steamapps\common\BongoCat\BongoCat_Data\Managed\Assembly-CSharp.dll
-```
-
-## Re-Patching
-
-If Bongo Cat updates and Steam replaces the DLL, restore or download the new clean `Assembly-CSharp.dll`, place it in this repo, then run:
+Use Windows and the .NET 10 SDK. Double-click `install-patched-bongocat.bat` to build the portable app on first use and open it. Use the following commands to rebuild and launch it after editing the source.
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\PatchAutoClaim.ps1 -ValidateOnly
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\PatchAutoClaim.ps1
+dotnet publish .\src\PatchStudio\PatchStudio.csproj -c Release -p:PublishProfile=Portable -o .\dist
+.\dist\BongoCatPatchStudio.exe
 ```
 
-`-ValidateOnly` checks the required game types, fields, method signatures, and every `Shop.Awake()` exit without changing the DLL. A normal patch run writes to a temporary file, reopens and validates the result, and only then replaces the source DLL.
+The GUI uses the same [PowerShell patcher](tools/PatchAutoClaim.ps1) as the terminal installer. The first build restores Mono.Cecil from NuGet. The portable executable can then run on its own.
 
-Optional timing settings:
+## Terminal workflow
+
+The original interactive menu is available with `install-patched-bongocat.bat --menu`. Existing action switches still work. Run `install-patched-bongocat.bat --help` for the full list. The batch installer’s local DLL is `Assembly-CSharp.dll` beside the batch file.
+
+The PowerShell script can also inspect or patch a standalone DLL directly.
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\PatchAutoClaim.ps1 -IntervalSeconds 10
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\PatchAutoClaim.ps1 -NormalInitialDelaySeconds 1 -EmoteInitialDelaySeconds 2
+dotnet restore .\src\PatchStudio\PatchStudio.csproj
+pwsh -File .\tools\PatchAutoClaim.ps1 -AssemblyPath .\Assembly-CSharp.dll -ValidateOnly
+pwsh -File .\tools\PatchAutoClaim.ps1 -AssemblyPath .\Assembly-CSharp.dll -IntervalSeconds 10 -NormalInitialDelaySeconds 1 -EmoteInitialDelaySeconds 2
 ```
 
-Timing arguments must be finite positive values. Re-running the patcher on an already patched DLL refreshes the existing schedules, so new timing values take effect without restoring a clean copy first.
+The script reads Mono.Cecil from the restored NuGet package. It honors `NUGET_PACKAGES` and accepts `-CecilPath` for an explicit Mono.Cecil DLL.
 
-The patcher expects Mono.Cecil to be available at:
+## Verify changes
 
-```text
-tools\ilspycmd\tools\net10.0\any\Mono.Cecil.dll
+The [Windows smoke test](tests/PatchStudio.Smoke/Program.cs) exercises the real patch engine and GUI against a disposable installation. Supply a compatible clean game DLL. A patched DLL from another build can be supplied as the second argument to check mismatched-file rejection.
+
+```powershell
+dotnet run --project .\tests\PatchStudio.Smoke -c Release -- "C:\path\to\clean\Assembly-CSharp.dll"
 ```
 
-That downloaded tool folder is ignored so the repository stays small.
+## Credits
 
-The first clean input is backed up as `Assembly-CSharp.dll.pre-autoclaim.bak`. If a later game update is patched while that backup exists, the patcher creates a hash-suffixed backup instead of overwriting the older clean DLL.
-
-## Troubleshooting
-
-- **Game will not launch**: restore your original DLL backup or verify game files through Steam.
-- **Patch stopped working after an update**: Steam likely replaced the DLL; re-run the patcher against the new DLL.
-- **Claims feel too delayed**: lower `-IntervalSeconds`, but avoid per-frame checking.
-- **Mouse still feels odd while gaming**: test with Bongo Cat fully closed as a baseline, since the base game is still a transparent Unity overlay.
-
-## Disclaimer
-
-Use at your own risk. Modifying game files can be overwritten by Steam updates and may violate a game's terms of service.
+Patch Studio uses [DM Sans](src/PatchStudio/Assets/Fonts/OFL.txt) and [Mono.Cecil](src/PatchStudio/Assets/Cecil-LICENSE.txt). The [header illustration](src/PatchStudio/Assets/bongo-studio.png) was created with ImageGen.

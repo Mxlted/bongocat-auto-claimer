@@ -1,6 +1,9 @@
 @echo off
 setlocal EnableExtensions
 
+if "%~1"=="" goto :open_gui
+if /I "%~1"=="--menu" shift
+
 title BongoCat Auto Claimer Installer
 call :init_theme
 
@@ -8,7 +11,6 @@ set "ROOT_DIR=%~dp0"
 set "SOURCE_DLL=%ROOT_DIR%Assembly-CSharp.dll"
 set "LOCAL_GRAB_BACKUP=%SOURCE_DLL%.before-installed-copy.bak"
 set "PATCH_SCRIPT=%ROOT_DIR%tools\PatchAutoClaim.ps1"
-set "CECIL_DLL=%ROOT_DIR%tools\ilspycmd\tools\net10.0\any\Mono.Cecil.dll"
 set "WIN_POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 set "PATCH_POWERSHELL=%WIN_POWERSHELL%"
 where pwsh.exe >nul 2>&1
@@ -408,12 +410,6 @@ if "%PATCH_FIRST%"=="1" (
         goto :fail
     )
 
-    if not exist "%CECIL_DLL%" (
-        set "ERROR_MESSAGE=Mono.Cecil dependency not found"
-        set "ERROR_DETAIL=%CECIL_DLL%"
-        goto :fail
-    )
-
     call :patch_local_dll
     if errorlevel 1 goto :fail
 )
@@ -520,6 +516,8 @@ exit /b 0
 :usage
 call :banner
 call :log INFO "Usage"
+echo       %~nx0                    Open Patch Studio
+echo       %~nx0 --menu             Open the classic terminal menu
 echo       %~nx0 [Managed folder ^| Assembly-CSharp.dll] [--no-pause]
 echo       %~nx0 [action] [Managed folder ^| Assembly-CSharp.dll] [--no-pause]
 echo.
@@ -527,7 +525,7 @@ call :log INFO "Default target"
 echo   %DEFAULT_TARGET_DIR%
 echo.
 call :log INFO "Menu"
-echo   Run %~nx0 without arguments to open the terminal menu.
+echo   Run %~nx0 --menu to open the terminal menu.
 echo.
 call :log INFO "Actions"
 echo   --patch-install-relaunch
@@ -586,7 +584,7 @@ exit /b 0
 
 :patch_local_dll
 call :log RUN "Patch local Assembly-CSharp.dll"
-"%PATCH_POWERSHELL%" -NoProfile -ExecutionPolicy Bypass -File "%PATCH_SCRIPT%" -AssemblyPath "%SOURCE_DLL%" -CecilPath "%CECIL_DLL%"
+"%PATCH_POWERSHELL%" -NoProfile -ExecutionPolicy Bypass -File "%PATCH_SCRIPT%" -AssemblyPath "%SOURCE_DLL%"
 if errorlevel 1 (
     set "ERROR_MESSAGE=Local DLL patch failed"
     set "ERROR_DETAIL=%SOURCE_DLL%"
@@ -800,6 +798,25 @@ echo.
 set "RETURN_CHOICE="
 set /P "RETURN_CHOICE=  %C_ACCENT%Enter%C_RESET%  /  Back to menu "
 exit /b 0
+
+:open_gui
+if exist "%~dp0dist\BongoCatPatchStudio.exe" goto :start_gui
+where dotnet.exe >nul 2>&1
+if errorlevel 1 (
+    echo A source checkout needs the .NET 10 SDK for its first build.
+    echo The portable BongoCatPatchStudio.exe can also be run directly.
+    pause
+    exit /b 1
+)
+dotnet publish "%~dp0src\PatchStudio\PatchStudio.csproj" -c Release -p:PublishProfile=Portable -o "%~dp0dist" --nologo
+if errorlevel 1 (
+    echo Patch Studio could not be built. See the build output above.
+    pause
+    exit /b 1
+)
+:start_gui
+start "" "%~dp0dist\BongoCatPatchStudio.exe"
+exit /b %ERRORLEVEL%
 
 :maybe_pause
 if not "%NO_PAUSE%"=="1" (
