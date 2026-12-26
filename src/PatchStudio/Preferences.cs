@@ -11,7 +11,7 @@ internal sealed class Preferences
     /// <summary>The game build that was patched last, used to notice when a Steam update replaced the DLL.</summary>
     public Guid? PatchedBuild { get; set; }
 
-    /// <summary>Settings written by Patch Studio 1.x.</summary>
+    /// <summary>Settings written by Patch Studio 1.0.0.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public LegacyTiming? Timing { get; set; }
     internal sealed record LegacyTiming(float Interval, float Normal, float Emote);

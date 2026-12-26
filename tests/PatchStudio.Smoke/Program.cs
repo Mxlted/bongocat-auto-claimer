@@ -12,7 +12,7 @@ using PatchStudio;
 // Supply a clean game DLL. Every write goes to a disposable installation.
 internal static class Program
 {
-    private const string Usage = "Usage: PatchStudio.Smoke <engine|runtime|gui|all> <clean DLL> [--managed <game Managed folder>] [--legacy <DLL patched by 1.x>] [--previews <folder>]";
+    private const string Usage = "Usage: PatchStudio.Smoke <engine|runtime|gui|all> <clean DLL> [--managed <game Managed folder>] [--legacy <DLL patched by 1.0.0>] [--previews <folder>]";
     private static readonly ClaimOptions Custom = new(7.5f, true, 0.25f, false, 3, 12_345);
 
     [STAThread]
@@ -113,9 +113,26 @@ internal static class Program
         if (legacy is not null)
         {
             var old = File.ReadAllBytes(legacy);
-            Check(AutoClaimPatch.Inspect(old) is { State: PatchState.Outdated, Options: not null }, "Patch from 1.x is recognized with its timings");
-            Check(AutoClaimPatch.Inspect(AutoClaimPatch.Apply(old, Custom, folders)).Options == Custom, "Patch from 1.x can be upgraded");
-            Check(AutoClaimPatch.Inspect(AutoClaimPatch.Remove(old, folders)).State == PatchState.Clean, "Patch from 1.x can be removed");
+            Check(AutoClaimPatch.Inspect(old) is { State: PatchState.Outdated, Options: not null }, "Patch from 1.0.0 is recognized with its timings");
+            Check(AutoClaimPatch.Inspect(AutoClaimPatch.Apply(old, Custom, folders)).Options == Custom, "Patch from 1.0.0 can be upgraded");
+            Check(AutoClaimPatch.Inspect(AutoClaimPatch.Remove(old, folders)).State == PatchState.Clean, "Patch from 1.0.0 can be removed");
+        }
+
+        // Rename the Steamworks reference to an absolute path of a DLL that exists, outside the search folders.
+        var outside = Path.Combine(scratch, "outside");
+        File.Copy(Path.Combine(managed, "com.rlabrecque.steamworks.net.dll"), outside + ".dll");
+        using (var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(bytes)))
+        {
+            var reference = module.AssemblyReferences.Single(r => r.Name == "com.rlabrecque.steamworks.net");
+            var constant = module.GetTypes().SelectMany(t => t.Fields).FirstOrDefault(f => f.HasConstant && f.FieldType.Scope == reference);
+            if (constant is not null) // Only builds since 23 December 2026 make Cecil resolve this reference.
+            {
+                var crafted = RenameReference(bytes, reference.Name, outside);
+                var refused = false;
+                try { AutoClaimPatch.Apply(crafted, Custom, folders); }
+                catch (InvalidDataException ex) { refused = ex.Message.Contains("invalid assembly reference"); }
+                Check(refused, "A reference that names a path is refused");
+            }
         }
 
         var damaged = Path.Combine(scratch, "invalid.dll");
@@ -273,7 +290,7 @@ internal static class Program
                 var apply = Find<Button>("ApplyButton");
                 Check(apply.IsEnabled && Title() == "Ready to patch", "GUI found a compatible installation");
                 var interval = Find<TextBox>("IntervalBox");
-                Check(interval.Text == "6", "GUI kept the timings saved by 1.x");
+                Check(interval.Text == "6", "GUI kept the timings saved by 1.0.0");
                 await Preview("ready.png");
                 interval.Text = "NaN";
                 Find<TextBox>("ReserveBox").Text = "lots";
@@ -353,6 +370,18 @@ internal static class Program
         using var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(image));
         return string.Join("\n", module.GetType("BongoCat.Shop").Methods.Select(m => m.FullName + ":" +
             (m.HasBody ? string.Join(";", m.Body.Instructions.Select(i => i.ToString())) : "")));
+    }
+
+    private static byte[] RenameReference(byte[] image, string from, string to)
+    {
+        using var resolver = new Mono.Cecil.DefaultAssemblyResolver();
+        using var steamworks = Mono.Cecil.AssemblyDefinition.ReadAssembly(to + ".dll", new Mono.Cecil.ReaderParameters { InMemory = true });
+        resolver.ResolveFailure += (_, _) => steamworks;
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(new MemoryStream(image), new Mono.Cecil.ReaderParameters { AssemblyResolver = resolver });
+        module.AssemblyReferences.Single(r => r.Name == from).Name = to;
+        var output = new MemoryStream();
+        module.Write(output);
+        return output.ToArray();
     }
 
     private static async Task Reject(Func<Task> operation)

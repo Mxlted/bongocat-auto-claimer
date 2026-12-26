@@ -258,7 +258,7 @@ internal static class AutoClaimPatch
             codes[1].Operand is MethodReference { Name: StartName } method && method.DeclaringType.FullName == game.Shop.FullName ? codes : null;
     }
 
-    /// <summary>Patch Studio 1.x and the original script wrote the whole schedule into Awake().</summary>
+    /// <summary>Patch Studio 1.0.0 and the original script wrote the whole schedule into Awake().</summary>
     private static Instruction[]? LegacyScheduleBefore(Instruction exit, GameCode game)
     {
         var codes = Preceding(exit, 10);
@@ -369,6 +369,9 @@ internal static class AutoClaimPatch
         public AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters)
         {
             if (loaded.TryGetValue(name.Name, out var assembly)) return assembly;
+            // The name comes from the DLL being patched. A rooted or network path in it would replace the search folder.
+            if (name.Name.Length == 0 || name.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new InvalidDataException("This DLL contains an invalid assembly reference.");
             var path = folders.Select(folder => Path.Combine(folder, name.Name + ".dll")).FirstOrDefault(File.Exists)
                 ?? throw new InvalidDataException($"{name.Name}.dll is needed to patch this build. Select your game folder, or keep the DLL beside the other files from the game's Managed folder.");
             parameters.AssemblyResolver = this;

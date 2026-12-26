@@ -146,7 +146,9 @@ internal sealed record GameInstall(string Root)
 
     public void Launch() => Process.Start(new ProcessStartInfo(Exe) { WorkingDirectory = Root, UseShellExecute = true })?.Dispose();
 
-    public void OpenFolder() => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select,", Dll } })?.Dispose();
+    // The full path keeps Windows from picking up an explorer.exe placed beside Patch Studio.
+    public void OpenFolder() => Process.Start(new ProcessStartInfo(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { ArgumentList = { "/select,", Dll } })?.Dispose();
 
     public static void VerifyWithSteam() => Process.Start(new ProcessStartInfo($"steam://validate/{AppId}") { UseShellExecute = true })?.Dispose();
 

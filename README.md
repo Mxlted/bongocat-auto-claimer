@@ -84,9 +84,9 @@ dotnet run --project .\tests\PatchStudio.Smoke -c Release -- all "C:\path\to\Bon
 
 If the clean DLL is stored elsewhere, add `--managed` with the path of the game's `Managed` folder.
 
-## Upgrading from 1.x
+## Upgrading from 1.0.0
 
-Patches and settings from 1.x are recognized and can be updated in place. `tools/PatchAutoClaim.ps1` and the batch file's terminal menu are gone; the command line above replaces them.
+Patches and settings from 1.0.0 are recognized and can be updated in place. `tools/PatchAutoClaim.ps1` and the batch file's terminal menu are gone; the command line above replaces them.
 
 ## Credits
 

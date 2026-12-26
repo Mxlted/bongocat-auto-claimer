@@ -9,7 +9,7 @@
     <RootNamespace>PatchStudio</RootNamespace>
     <Product>Bongo Cat Patch Studio</Product>
     <AssemblyTitle>Bongo Cat Patch Studio</AssemblyTitle>
-    <Version>2.0.0</Version>
+    <Version>1.0.1</Version>
     <ApplicationIcon>Assets\studio.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
