@@ -1,71 +1,92 @@
 # Bongo Cat Patch Studio
 
-A Windows desktop patcher for Bongo Cat’s auto chest claimer. It finds the game in your Steam libraries, checks the installed DLL, and lets you set when normal and emote chests are claimed.
+A Windows app that adds an auto chest claimer to Bongo Cat. It finds the game in your Steam libraries, patches it, and helps you patch it again after a game update.
 
-![Bongo Cat Patch Studio with the game detected and claim timing ready to edit](docs/patch-studio.png)
+![Bongo Cat Patch Studio showing that auto-claim is on](docs/patch-studio.png)
 
-## Run the patcher
+## Use it
 
-Download and open **BongoCatPatchStudio.exe** on Windows x64. The portable build includes its .NET desktop runtime, patch script, and Mono.Cecil. It uses Windows PowerShell 5.1 and runs without ILSpyCmd. [Download for Windows x64](https://github.com/Mxlted/bongocat-auto-claimer/releases/latest/download/BongoCatPatchStudio.exe)
+[Download BongoCatPatchStudio.exe for Windows x64](https://github.com/Mxlted/bongocat-auto-claimer/releases/latest/download/BongoCatPatchStudio.exe) and open it. Nothing else needs to be installed.
 
-1. Check the **Game installation** folder. Use **Change folder** to select a different Bongo Cat installation. The picker also accepts its `BongoCat_Data` or `Managed` folder.
-2. Set the **Repeat interval**, **Normal chest delay**, and **Emote chest delay**. The defaults are 5, 1, and 2 seconds respectively. Fractional seconds are supported.
-3. Choose whether to **Launch after patching**, then select **Apply patch**. Patch Studio asks a running copy of the selected game to close before installing. If the game stays open, quit it from its tray menu and retry.
-4. **Patch installed** confirms that the game DLL contains the verified patch. You can close Patch Studio while playing.
+1. Choose which chests to claim, then select **Apply patch**. Your original DLL is backed up first.
+2. If the game is running, it closes for the change and reopens afterwards.
+3. The app shows **Auto-claim is on** once it has read the patch back from the installed DLL.
 
-To change an existing schedule, edit its timings and choose **Update patch**. After a Steam update, use **Refresh installation** to check the new DLL. Folder selection, timing preferences, and the launch option are saved under `%LOCALAPPDATA%\BongoCatPatchStudio\settings.json`. Opening an already patched installation shows its actual timing values.
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Normal chests, Emote chests | Turns claiming on for each kind of chest | On |
+| First check after | Wait after the game starts before the first check | 1 s and 2 s |
+| Check every | Time between checks, from 0.5 to 3600 seconds | 5 s |
+| Keep in reserve | Skips a chest if fewer pets than this would be left | 0 |
 
-## File tools and recovery
+Settings are stored in the patch itself, so change them here and select **Update patch**.
+
+### After a game update
+
+Steam replaces the patched DLL whenever the game updates. If Patch Studio is open, it notices and offers to patch again. To skip that step, open **Tools** and create the **Desktop shortcut**. It starts Bongo Cat and, when an update has removed the patch, applies it first with your saved settings.
+
+### Tools
 
 | Tool | Use |
 | --- | --- |
-| Check a DLL | Check a standalone game assembly and read the timings of a recognized patch. |
-| Build a patched copy | Choose a source DLL and a destination. The copy uses the timings from **Patcher**. |
-| Export installed DLL | Save a verified copy of the assembly currently in the game folder. |
-| Install patched DLL | Install a verified patched file with the same module build ID as the installed assembly. |
-| Restore original DLL | Replace the installed patch with a matching original backup. The confirmation shows the exact backup path. |
-| Relaunch Bongo Cat | Start or restart the selected installation. |
+| Desktop shortcut | Patch if needed, then play. Keep the exe where it was when you made the shortcut. |
+| Restore original | Put the matching backup back. Without a backup, the injected code is removed instead. |
+| Old backups | Move backups from earlier game builds to the Recycle Bin. |
+| Verify game files | Ask Steam to replace damaged game files. This also removes the patch. |
+| Check a DLL | See whether a copy of `Assembly-CSharp.dll` is patched, and how. You can also drop the file on the window. |
+| Build a patched copy | Patch a separate DLL and leave the game alone. |
 
-Patch Studio writes to a temporary copy, reopens it to verify the patch, and replaces the destination only after verification. The first clean game DLL is backed up beside the original as `Assembly-CSharp.dll.pre-autoclaim.bak`. When another clean build needs a backup, a hash suffix distinguishes it. Restore also recognizes compatible `.original.bak` files from the terminal installer.
+Backups are kept beside the game DLL as `Assembly-CSharp.dll.pre-autoclaim*.bak`. App settings are in `%LOCALAPPDATA%\BongoCatPatchStudio\settings.json`.
 
-If an installation was already patched and has no matching clean backup, Steam’s **Verify integrity of game files** can recover the current original. **Activity** shows the session’s checks, file changes, backup paths, and errors. **Copy log** copies that history.
+## Command line
 
-## How auto-claim works
+The same exe accepts commands. Patch settings are shared with the app: `patch` starts from the saved ones and remembers any you change.
 
-The patch schedules `BongoCat.Shop.AutoClaimTick()` using Unity’s `InvokeRepeating()`. A tick calls the game’s existing `ShopItem.Buy()` flow when a chest is ready, the shop item is affordable, and a chest opening is not already in progress. This also covers chests gifted by lobby members. The separate initial delays stagger normal and emote chest checks. The game keeps its original timer coroutine and Steam handling.
+```powershell
+.\BongoCatPatchStudio.exe status
+.\BongoCatPatchStudio.exe patch --interval 10 --emote off --reserve 5000 --launch
+.\BongoCatPatchStudio.exe restore
+.\BongoCatPatchStudio.exe play
+```
+
+Run `BongoCatPatchStudio.exe help` for every option. PowerShell does not wait for windowed programs, so use `Start-Process -Wait` or the batch file below in scripts that need the exit code.
+
+## How the patch works
+
+`BongoCat.Shop.Awake()` gets one extra call, to an injected `AutoClaimStart()`. That schedules an injected `AutoClaimTick()` with Unity's `InvokeRepeating()`:
+
+```csharp
+if (ChestIsReady && !_openingChest && _shopItem.CanBuy() && Pets.Instance.CanSpendPets(_shopItem.Price + reserve))
+    _shopItem.Buy();
+```
+
+`Buy()` is the game's own purchase method, so the timer, price and Steam handling stay as they are.
+
+The patcher works in memory and refuses a game build whose shop code has changed shape. Before touching the game it reads the result back and compares every injected instruction with what it meant to write.
 
 ## Build from source
 
-Use Windows and the .NET 10 SDK. Double-click `install-patched-bongocat.bat` to build the portable app on first use and open it. Use the following commands to rebuild and launch it after editing the source.
+You need Windows and the .NET 10 SDK. Double-click `install-patched-bongocat.bat` to build the app on first use and open it. After changing or updating the source, build again with:
 
 ```powershell
-dotnet publish .\src\PatchStudio\PatchStudio.csproj -c Release -p:PublishProfile=Portable -o .\dist
-.\dist\BongoCatPatchStudio.exe
+.\install-patched-bongocat.bat --rebuild
 ```
 
-The GUI uses the same [PowerShell patcher](tools/PatchAutoClaim.ps1) as the terminal installer. The first build restores Mono.Cecil from NuGet. The portable executable can then run on its own.
+The batch file also passes commands through, such as `install-patched-bongocat.bat status`.
 
-## Terminal workflow
+### Tests
 
-The original interactive menu is available with `install-patched-bongocat.bat --menu`. Existing action switches still work. Run `install-patched-bongocat.bat --help` for the full list. The batch installer’s local DLL is `Assembly-CSharp.dll` beside the batch file.
-
-The PowerShell script can also inspect or patch a standalone DLL directly.
+The [tests](tests/PatchStudio.Smoke/Program.cs) need a clean game DLL and only write to a temporary folder. They cover file handling and the command line (`engine`), run the injected code against the game's own classes (`runtime`), and drive the window (`gui`).
 
 ```powershell
-dotnet restore .\src\PatchStudio\PatchStudio.csproj
-pwsh -File .\tools\PatchAutoClaim.ps1 -AssemblyPath .\Assembly-CSharp.dll -ValidateOnly
-pwsh -File .\tools\PatchAutoClaim.ps1 -AssemblyPath .\Assembly-CSharp.dll -IntervalSeconds 10 -NormalInitialDelaySeconds 1 -EmoteInitialDelaySeconds 2
+dotnet run --project .\tests\PatchStudio.Smoke -c Release -- all "C:\path\to\BongoCat_Data\Managed\Assembly-CSharp.dll"
 ```
 
-The script reads Mono.Cecil from the restored NuGet package. It honors `NUGET_PACKAGES` and accepts `-CecilPath` for an explicit Mono.Cecil DLL.
+If the clean DLL is stored elsewhere, add `--managed` with the path of the game's `Managed` folder.
 
-## Verify changes
+## Upgrading from 1.x
 
-The [Windows smoke test](tests/PatchStudio.Smoke/Program.cs) exercises the real patch engine and GUI against a disposable installation. Supply a compatible clean game DLL. A patched DLL from another build can be supplied as the second argument to check mismatched-file rejection.
-
-```powershell
-dotnet run --project .\tests\PatchStudio.Smoke -c Release -- "C:\path\to\clean\Assembly-CSharp.dll"
-```
+Patches and settings from 1.x are recognized and can be updated in place. `tools/PatchAutoClaim.ps1` and the batch file's terminal menu are gone; the command line above replaces them.
 
 ## Credits
 

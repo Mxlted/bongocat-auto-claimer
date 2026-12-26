@@ -5,8 +5,11 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.VisualBasic.FileIO;
 using Microsoft.Win32;
 
 namespace PatchStudio;
@@ -14,24 +17,30 @@ namespace PatchStudio;
 public partial class MainWindow : Window
 {
     private readonly string settingsFile;
+    private readonly string? startupProblem;
     private readonly Preferences preferences;
     private readonly ObservableCollection<ActivityEntry> activity = [];
-    private PatchEngine? engine;
+    private readonly DispatcherTimer watchTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private GameInstall? game;
     private Inspection? inspection;
-    private string? backup;
-    private bool ready, busy, fillingFields, closeWhenDone, preferencesChanged;
+    private IReadOnlyList<BackupFile> backups = [];
+    private (string Build, bool UpdatePending)? steam;
+    private (DateTime, long)? stamp, pendingStamp;
+    private bool ready, busy, fillingFields, closeWhenDone, running;
     private string phase = "";
-    private PatchEngine Engine => engine ??= new PatchEngine();
 
     private sealed record ActivityEntry(string Time, string Title, string Detail, Geometry Icon, Brush Color);
-    private sealed record FileTool(string Key, string Title, string Detail, string Label, Geometry Icon, bool Enabled, Thickness Divider);
+    private sealed record Tool(string Key, string Title, string Detail, string Label, Geometry Icon, bool Enabled, Thickness Divider);
 
-    public MainWindow() : this(Preferences.FilePath) { }
+    private string? Backup => backups.FirstOrDefault(file => file.MatchesInstalled)?.Path;
+    private BackupFile[] OldBackups => backups.Where(file => !file.MatchesInstalled).ToArray();
+    private bool UpdatedBySteam => inspection is { State: PatchState.Clean } && preferences.PatchedBuild is { } build && build != inspection.BuildId;
 
-    internal MainWindow(string settingsFile)
+    internal MainWindow(string settingsFile, string? startupProblem = null)
     {
         this.settingsFile = settingsFile;
+        this.startupProblem = startupProblem;
         preferences = Preferences.Load(settingsFile);
         InitializeComponent();
         SourceInitialized += (_, _) => TintCaption(this);
@@ -40,8 +49,10 @@ public partial class MainWindow : Window
         Width = Math.Clamp(workArea.Width, MinWidth, Width);
         LogRows.ItemsSource = activity;
         PatcherNav.IsChecked = true;
-        FillTiming(preferences.Timing);
+        FillOptions(preferences.Options);
         LaunchSwitch.IsChecked = preferences.LaunchAfter;
+        watchTimer.Tick += WatchTick;
+        noticeTimer.Tick += (_, _) => HideNotice();
     }
 
     [DllImport("dwmapi.dll")]
@@ -50,7 +61,7 @@ public partial class MainWindow : Window
     private static void TintCaption(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
-        int dark = 1, caption = 0x231E14;
+        int dark = 1, caption = 0x2E290F; // Canvas, as BGR
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
         DwmSetWindowAttribute(handle, 35, ref caption, sizeof(int));
     }
@@ -63,44 +74,79 @@ public partial class MainWindow : Window
         await RunAsync("Checking installation", async () =>
         {
             game = await Task.Run(() => GameInstall.Detect(preferences.GameFolder));
-            await InspectSelectionAsync(true);
-        }, showProgress: false);
+            await InspectGameAsync(adoptOptions: true);
+        }, quiet: true);
+        if (startupProblem is not null)
+        {
+            AddEntry("Could not start the game from the shortcut", startupProblem, "Error");
+            ShowNotice(startupProblem, "Error");
+        }
+        watchTimer.Start();
     }
 
-    private async Task InspectSelectionAsync(bool adoptTiming, bool log = true)
+    private async Task InspectGameAsync(bool adoptOptions, bool log = true)
     {
         inspection = null;
-        backup = null;
-        if (game is null)
+        backups = [];
+        steam = null;
+        stamp = null;
+        if (game is not { } target)
         {
-            if (log) AddEntry("Choose a game folder", "Steam detection could not find Bongo Cat. Browse to its installation folder.", "Info");
+            if (log) AddEntry("Bongo Cat was not found", "Choose its folder on the Patcher page.", "Info");
             return;
         }
-        var dll = game.Dll;
-        var found = await Engine.InspectAsync(dll);
-        inspection = found;
-        backup = await Task.Run(() => PatchEngine.FindBackup(dll, found.BuildId));
-        if (adoptTiming && found.Timing?.IsValid == true) FillTiming(found.Timing);
-        if (log)
+        stamp = Stamp(target.Dll);
+        steam = target.SteamBuild();
+        running = target.IsRunning;
+        (inspection, backups) = await Task.Run(() =>
         {
-            string state = found.Verified ? "Verified auto-claim patch" : found.Patched ? "Recognized patch available to update" : "Compatible original DLL";
-            AddEntry(state, dll, "Check");
-        }
+            var found = PatchEngine.Inspect(target.Dll);
+            return (found, PatchEngine.ListBackups(target.Dll, found.BuildId));
+        });
+        if (adoptOptions && inspection.Options is { } installed) FillOptions(installed);
+        if (log) AddEntry(UpdatedBySteam ? "Bongo Cat was updated" : "Installation checked", Cli.Describe(inspection) + Environment.NewLine + target.Dll, "Check");
     }
 
-    private async Task RunAsync(string title, Func<Task> work, bool showProgress = true)
+    private static (DateTime, long)? Stamp(string file)
+    {
+        var info = new FileInfo(file);
+        return info.Exists ? (info.LastWriteTimeUtc, info.Length) : null;
+    }
+
+    /// <summary>Notices when the game starts or stops, and when Steam replaces the DLL.</summary>
+    private async void WatchTick(object? sender, EventArgs e)
+    {
+        if (busy || game is not { } target) return;
+        var (isRunning, now) = await Task.Run(() => (target.IsRunning, Stamp(target.Dll)));
+        if (busy || game != target) return;
+        if (isRunning != running)
+        {
+            running = isRunning;
+            UpdateControls();
+        }
+        // Wait until the file is unchanged for a whole tick, so a download in progress is not read.
+        var settled = now is not null && now != stamp && now == pendingStamp;
+        pendingStamp = now;
+        if (!settled) return;
+        await RunAsync("Checking updated game files", async () =>
+        {
+            stamp = now;
+            await InspectGameAsync(adoptOptions: false);
+            ShowNotice(UpdatedBySteam ? "Steam updated Bongo Cat. Apply the patch again to keep auto-claim." : "The game DLL changed and was checked again.", "Info");
+        }, quiet: true);
+    }
+
+    private async Task RunAsync(string title, Func<Task> work, bool quiet = false)
     {
         if (busy) return;
         busy = true;
         phase = title;
-        if (showProgress) ShowNotice(title + "…", "Info");
+        if (!quiet) HideNotice();
         UpdateControls();
         try { await work(); }
         catch (Exception ex)
         {
-            string message = ex is UnauthorizedAccessException
-                ? "Windows denied access to the selected file. Check the folder permissions or reopen Patch Studio as administrator."
-                : ex.Message;
+            var message = Cli.Explain(ex);
             AddEntry(title + " failed", message, "Error");
             ShowNotice(message, "Error");
         }
@@ -127,276 +173,326 @@ public partial class MainWindow : Window
     private void LayoutCards()
     {
         if (Cards is null) return;
-        var stacked = ActualWidth < 808;
+        var stacked = ActualWidth < 860;
+        Grid.SetColumnSpan(ClaimCard, stacked ? 3 : 1);
+        Grid.SetRow(InstallCard, stacked ? 1 : 0);
+        Grid.SetColumn(InstallCard, stacked ? 0 : 2);
         Grid.SetColumnSpan(InstallCard, stacked ? 3 : 1);
-        Grid.SetRow(TimingCard, stacked ? 1 : 0);
-        Grid.SetColumn(TimingCard, stacked ? 0 : 2);
-        Grid.SetColumnSpan(TimingCard, stacked ? 3 : 1);
-        TimingCard.Margin = stacked ? new Thickness(0, 12, 0, 0) : new Thickness(0);
-        HeroTitle.FontSize = stacked ? 34 : 43;
+        InstallCard.Margin = new Thickness(0, stacked ? 14 : 0, 0, 0);
+        HeroTitle.FontSize = stacked ? 31 : 40;
     }
 
-    private void FillTiming(ClaimTiming values)
+    private void FillOptions(ClaimOptions options)
     {
         fillingFields = true;
-        IntervalBox.Text = values.Interval.ToString("G", CultureInfo.CurrentCulture);
-        NormalBox.Text = values.Normal.ToString("G", CultureInfo.CurrentCulture);
-        EmoteBox.Text = values.Emote.ToString("G", CultureInfo.CurrentCulture);
+        static string Number(float value) => value.ToString("G", CultureInfo.CurrentCulture);
+        NormalSwitch.IsChecked = options.Normal;
+        EmoteSwitch.IsChecked = options.Emote;
+        IntervalBox.Text = Number(options.Interval);
+        NormalBox.Text = Number(options.NormalDelay);
+        EmoteBox.Text = Number(options.EmoteDelay);
+        ReserveBox.Text = options.Reserve.ToString("#,0", CultureInfo.CurrentCulture);
         fillingFields = false;
     }
 
-    private ClaimTiming? ReadTiming()
+    /// <summary>Returns the entered options, or null and the reason they cannot be used.</summary>
+    private (ClaimOptions? Options, string? Problem) ReadOptions()
     {
-        bool valid = true;
-        float Read(TextBox box)
+        var problems = new List<string>();
+        T Read<T>(TextBox box, Func<string, T?> parse, string problem) where T : struct
         {
-            try { var value = ClaimTiming.ReadSeconds(box.Text); box.Tag = null; return value; }
-            catch (FormatException) { valid = false; box.Tag = "invalid"; return 0; }
+            var value = parse(box.Text);
+            Field.SetInvalid(box, value is null);
+            if (value is null && !problems.Contains(problem)) problems.Add(problem);
+            return value ?? default;
         }
-        var timing = new ClaimTiming(Read(IntervalBox), Read(NormalBox), Read(EmoteBox));
-        return valid ? timing : null;
+        const string delay = "First checks must be between 0 and 3600 seconds.";
+        var options = new ClaimOptions(
+            Read(IntervalBox, text => ClaimOptions.ParseSeconds(text, ClaimOptions.MinInterval), $"Check every {ClaimOptions.MinInterval} to {ClaimOptions.MaxSeconds} seconds."),
+            NormalSwitch.IsChecked == true, Read(NormalBox, text => ClaimOptions.ParseSeconds(text, 0), delay),
+            EmoteSwitch.IsChecked == true, Read(EmoteBox, text => ClaimOptions.ParseSeconds(text, 0), delay),
+            Read(ReserveBox, ClaimOptions.ParsePets, "The reserve must be a whole number, up to 1 billion pets."));
+        if (!options.Normal && !options.Emote) problems.Add("Turn on at least one kind of chest. To stop claiming entirely, use Restore on the Tools page.");
+        return problems.Count == 0 ? (options, null) : (null, string.Join(" ", problems));
     }
 
-    private void TimingChanged(object sender, TextChangedEventArgs e)
+    private void OptionChanged(object sender, RoutedEventArgs e)
     {
-        if (!ready || fillingFields) return;
-        preferencesChanged = true;
-        UpdateControls();
+        if (ready && !fillingFields) UpdateControls();
     }
 
-    private void LaunchChanged(object sender, RoutedEventArgs e)
-    {
-        preferences.LaunchAfter = LaunchSwitch.IsChecked == true;
-        if (ready)
-        {
-            preferencesChanged = true;
-            UpdateControls();
-        }
-    }
+    private void LaunchChanged(object sender, RoutedEventArgs e) => preferences.LaunchAfter = LaunchSwitch.IsChecked == true;
 
     private void ResetClick(object sender, RoutedEventArgs e)
     {
-        preferencesChanged = true;
-        FillTiming(ClaimTiming.Defaults);
+        FillOptions(ClaimOptions.Defaults);
         UpdateControls();
     }
 
     private void UpdateControls()
     {
-        var timing = ReadTiming();
-        var upToDate = inspection?.Verified == true && inspection.Timing == timing;
-        var state = busy ? phase : game is null ? "Setup needed" : inspection is null ? "Check installation" :
-            inspection.Verified ? "Patch installed" : inspection.Patched ? "Update available" : "Ready to patch";
-        var attention = !busy && (game is null || inspection is null || inspection is { Patched: true, Verified: false });
-        var accent = BrushFor(attention ? "Amber" : "Mint");
-        BadgeText.Text = state;
-        BadgeText.Foreground = BadgeDot.Fill = accent;
-        Badge.Background = new SolidColorBrush(attention ? Color.FromRgb(62, 55, 42) : Color.FromRgb(35, 62, 57));
-        FolderLabel.Text = game is null ? "Select Bongo Cat" : "Game folder";
-        FolderPath.Text = game?.Root ?? "Choose the BongoCat folder in your Steam library.";
-        FolderPath.ToolTip = game?.Dll;
-        BrowseLabel.Text = game is null ? "Choose folder" : "Change folder";
-        BackupText.Text = backup is not null ? "Original backup available for this build" :
-            inspection?.Patched == true ? "No matching original backup found" :
-            inspection is null ? "Backups are kept beside the game DLL." : "Original DLL will be backed up on apply.";
-        BackupText.ToolTip = backup;
-        TimingHint.Text = timing is null ? "Enter a finite number above zero in each field." : "Delays apply to the first check for each chest.";
-        TimingHint.Foreground = BrushFor(timing is null ? "Error" : "Muted");
+        var (options, problem) = ReadOptions();
+        var upToDate = inspection?.State == PatchState.Current && inspection.Options == options;
+
+        (HeroTitle.Text, HeroDetail.Text) =
+            busy ? (phase, "This usually takes a moment.") :
+            game is null ? ("Find Bongo Cat", "It was not in your Steam libraries. Choose the folder that contains BongoCat.exe.") :
+            inspection is null ? ("Can't read this build", "The game files are damaged or this version isn't supported. See Activity for the reason.") :
+            inspection.State == PatchState.Current ? ("Auto-claim is on", inspection.Options!.Describe()) :
+            inspection.State == PatchState.Outdated ? ("Patch update ready", "Auto-claim is installed from an older version of Patch Studio. Update it to use the new settings.") :
+            UpdatedBySteam ? ("Bongo Cat was updated", "The update removed auto-claim. Apply the patch again to turn it back on.") :
+            ("Ready to patch", "Claim chests automatically while Bongo Cat runs. Your original DLL is backed up first.");
+        HeroTitle.Foreground = BrushFor(!busy && inspection?.State == PatchState.Current ? "Mint" : "Ink");
+
+        LaunchButton.IsEnabled = !busy && game is not null;
+        LaunchLabel.Text = running ? "Restart game" : "Launch game";
+        RunningDot.Fill = BrushFor(running ? "Mint" : "Quiet");
+        RunningText.Text = running ? "Running" : "Not running";
+        RunningDot.Visibility = RunningText.Visibility = game is null ? Visibility.Collapsed : Visibility.Visible;
+
+        FolderPath.Text = game?.Root ?? "Not selected";
+        BuildText.Text = steam is { } build ? "Steam build " + build.Build + (build.UpdatePending ? ". An update is waiting in Steam, so patch after it installs." : "") : "Unknown";
+        BuildText.Foreground = BrushFor(steam?.UpdatePending == true ? "Amber" : "Muted");
+        BackupText.Text = inspection is null ? "Unknown" : Backup is not null ? "Backed up" :
+            inspection.Patched ? "No backup, but the patch can still be removed" : "Will be backed up when you patch";
+        BackupText.ToolTip = Backup;
+        BrowseButton.Content = game is null ? "Choose folder" : "Change folder";
+
+        OptionsHint.Text = problem;
+        OptionsHint.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible;
         ApplyLabel.Text = busy ? "Working…" : game is null ? "Choose folder" : upToDate ? "Up to date" :
             inspection?.Patched == true ? "Update patch" : "Apply patch";
+        ApplyArrow.Visibility = busy || upToDate ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetName(ApplyButton, ApplyLabel.Text);
-        ApplyButton.IsEnabled = !busy && (game is null || (inspection is not null && timing is not null && !upToDate));
-        ApplyButton.ToolTip = upToDate ? "The installed patch already uses these timings." : null;
-        RefreshButton.IsEnabled = BrowseButton.IsEnabled = LaunchSwitch.IsEnabled = !busy;
-        IntervalBox.IsEnabled = NormalBox.IsEnabled = EmoteBox.IsEnabled = !busy;
-        ResetButton.IsEnabled = !busy && timing != ClaimTiming.Defaults;
+        ApplyButton.IsEnabled = !busy && (game is null || (inspection is not null && options is not null && !upToDate));
+
+        ClaimCard.IsEnabled = RefreshButton.IsEnabled = BrowseButton.IsEnabled = LaunchSwitch.IsEnabled = !busy;
+        OpenFolderButton.IsEnabled = game is not null;
+        NormalBox.IsEnabled = NormalSwitch.IsChecked == true;
+        EmoteBox.IsEnabled = EmoteSwitch.IsChecked == true;
+        ResetButton.IsEnabled = options != ClaimOptions.Defaults;
         BusyLine.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        LoadToolRows(timing is not null);
+        LoadTools(options is not null);
     }
 
     private Brush BrushFor(string key) => (Brush)FindResource(key);
     private Geometry IconFor(string key) => (Geometry)FindResource("I." + key);
 
-    private void LoadToolRows(bool validTiming)
+    private void LoadTools(bool validOptions)
     {
-        var compatible = inspection is not null;
-        FileTool Row(string key, string title, string detail, string label, string icon, bool enabled, bool last = false)
+        var old = OldBackups;
+        Tool Row(string key, string title, string detail, string label, string icon, bool enabled, bool last = false)
             => new(key, title, detail, label, IconFor(icon), !busy && enabled, new Thickness(0, 0, 0, last ? 0 : 1));
         ToolRows.ItemsSource = new[] {
-            Row("check", "Check a DLL", "Inspect compatibility and read any installed claim timings.", "Check file", "Shield", true),
-            Row("build", "Build a patched copy", validTiming ? "Choose a source DLL and use the timings set in Patcher." :
-                "Fix the timing fields in Patcher to build a copy.", "Build copy", "Build", validTiming),
-            Row("export", "Export installed DLL", "Save a copy of the DLL from the selected game folder.", "Export", "Export", game is not null),
-            Row("install", "Install patched DLL", preferences.LaunchAfter ? "Install a verified patch from this build, then launch the game." :
-                "Install a verified patch from the same game build.", "Install file", "Install", compatible),
-            Row("restore", "Restore original DLL", backup is null ? "Requires an original backup from this game build." :
-                Path.GetFileName(backup), "Restore", "Restore", inspection?.Patched == true && backup is not null),
-            Row("launch", "Relaunch Bongo Cat", "Start the selected game, restarting it if it is already open.", "Relaunch", "Play", game is not null, true)
+            Row("shortcut", "Desktop shortcut", "Starts Bongo Cat and patches it first whenever an update has removed auto-claim. Keep Patch Studio in its current folder.",
+                "Create", "Link", true),
+            Row("restore", "Restore original", inspection?.Patched != true ? "The installed DLL is already the original." :
+                Backup is null ? "Removes the injected code from the installed DLL." : "Puts back " + Path.GetFileName(Backup) + ".", "Restore", "Restore", inspection?.Patched == true),
+            Row("cleanup", "Old backups", old.Length == 0 ? "No backups from earlier game builds." :
+                $"{old.Length} from earlier game builds, {FileSize(old.Sum(file => file.Size))}. Moves them to the Recycle Bin.", "Clean up", "Archive", old.Length > 0),
+            Row("verify", "Verify game files", "Asks Steam to download fresh game files. This also removes the patch.", "Open Steam", "Shield", game is not null),
+            Row("check", "Check a DLL", "Shows whether any copy of Assembly-CSharp.dll is patched and with which settings.", "Choose file", "Info", true),
+            Row("build", "Build a patched copy", validOptions ? "Patches a separate DLL with the settings from the Patcher page." :
+                "Fix the settings on the Patcher page first.", "Choose file", "Build", validOptions, true)
         };
     }
 
-    private async void RefreshClick(object sender, RoutedEventArgs e)
+    private static string FileSize(long bytes) => bytes < 1 << 20 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / 1048576.0:0.0} MB";
+
+    private async void RefreshClick(object sender, RoutedEventArgs e) => await RefreshAsync();
+
+    private Task RefreshAsync() => RunAsync("Checking installation", async () =>
     {
-        await RunAsync("Refreshing installation", async () =>
-        {
-            game = game is null ? await Task.Run(() => GameInstall.Detect(preferences.GameFolder)) : GameInstall.FromFolder(game.Root);
-            await InspectSelectionAsync(false);
-            ShowNotice(game is null ? "Choose a game folder to continue." : "Installation checked.", game is null ? "Info" : "Check");
-        });
+        game = game is null ? await Task.Run(() => GameInstall.Detect(preferences.GameFolder)) : GameInstall.FromFolder(game.Root);
+        await InspectGameAsync(adoptOptions: false);
+        if (game is not null) ShowNotice("Installation checked.", "Check");
+    });
+
+    private async void KeyPressed(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.F5 || busy) return;
+        e.Handled = true;
+        await RefreshAsync();
     }
 
     private async void BrowseClick(object sender, RoutedEventArgs e) => await BrowseAsync();
 
     private async Task BrowseAsync()
     {
-        var picker = new OpenFolderDialog { Title = "Choose the Bongo Cat game folder", InitialDirectory = game?.Root ?? "", Multiselect = false };
-        if (picker.ShowDialog(this) != true) return;
-        var selected = GameInstall.FromFolder(picker.FolderName);
-        if (selected is null)
+        var picker = new OpenFolderDialog { Title = "Choose the Bongo Cat folder", InitialDirectory = game?.Root ?? "", Multiselect = false };
+        if (picker.ShowDialog(this) == true) await SelectFolderAsync(picker.FolderName);
+    }
+
+    private async Task SelectFolderAsync(string folder)
+    {
+        if (GameInstall.FromFolder(folder) is not { } selected)
         {
-            const string message = "Choose the folder containing BongoCat.exe and BongoCat_Data, or its Managed folder.";
+            const string message = "That folder does not contain Bongo Cat. Choose the one with BongoCat.exe in it.";
+            AddEntry("Folder not used", folder + Environment.NewLine + message, "Error");
             ShowNotice(message, "Error");
-            AddEntry("Game folder could not be selected", picker.FolderName + Environment.NewLine + message, "Error");
             return;
         }
         await RunAsync("Checking game folder", async () =>
         {
             game = selected;
             preferences.GameFolder = game.Root;
-            preferencesChanged = true;
-            await InspectSelectionAsync(true);
+            await InspectGameAsync(adoptOptions: true);
             ShowNotice("Game folder selected.", "Check");
+        });
+    }
+
+    private void FileDragged(object sender, DragEventArgs e)
+    {
+        e.Effects = !busy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void FileDropped(object sender, DragEventArgs e)
+    {
+        if (busy || e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
+        if (Directory.Exists(files[0])) await SelectFolderAsync(files[0]);
+        else await CheckDllAsync(files[0]);
+    }
+
+    private void OpenFolderClick(object sender, RoutedEventArgs e) => Try("Opening the folder", () => game?.OpenFolder());
+
+    private async void LaunchClick(object sender, RoutedEventArgs e)
+    {
+        if (game is not { } target) return;
+        await RunAsync(running ? "Restarting Bongo Cat" : "Starting Bongo Cat", async () =>
+        {
+            await Task.Run(() => target.CloseAsync(ConfirmForceAsync));
+            target.Launch();
+            AddEntry("Bongo Cat started", target.Exe, "Check");
         });
     }
 
     private async void ApplyClick(object sender, RoutedEventArgs e)
     {
         if (game is null) { await BrowseAsync(); return; }
-        if (ReadTiming() is not { } timing || inspection is null) return;
-        var target = game;
-        await RunAsync("Applying patch", async () =>
+        if (ReadOptions().Options is not { } options || inspection is null) return;
+        await ChangeGameAsync("Applying patch", async target =>
         {
-            var result = await Task.Run(() => Engine.PatchAsync(target.Dll, target.Dll, timing, target.CloseForWriteAsync));
-            AddEntry("Auto-claim patch applied", $"Checks every {timing.Interval} s. Normal delay {timing.Normal} s, emote delay {timing.Emote} s.", "Check");
-            if (result.Backup is not null) AddEntry("Original DLL backed up", result.Backup, "Check");
-            await RefreshAfterWriteAsync("Patch applied and verified.");
-            if (preferences.LaunchAfter) LaunchGame(target);
+            var backup = await PatchEngine.InstallAsync(target.Dll, options, () => target.CloseAsync(ConfirmForceAsync));
+            return ("Auto-claim patch applied", options.Describe() + (backup is null ? "" : Environment.NewLine + "Original DLL backed up to " + backup));
+        }, patched: true);
+    }
+
+    private Task RestoreAsync() => ChangeGameAsync("Restoring original", async target =>
+    {
+        var backup = await PatchEngine.RestoreAsync(target.Dll, () => target.CloseAsync(ConfirmForceAsync));
+        return ("Original restored", backup ?? "The injected code was removed. No backup was available for this build.");
+    }, patched: false);
+
+    /// <summary>Runs a change to the installed DLL, then reopens the game if it was running or the user asked for it.</summary>
+    private async Task ChangeGameAsync(string title, Func<GameInstall, Task<(string Title, string Detail)>> change, bool patched)
+    {
+        if (game is not { } target) return;
+        await RunAsync(title, async () =>
+        {
+            var reopen = await Task.Run(() => target.IsRunning) || (patched && preferences.LaunchAfter);
+            var result = await Task.Run(() => change(target));
+            AddEntry(result.Title, result.Detail, "Check");
+            await InspectGameAsync(adoptOptions: patched, log: false);
+            preferences.PatchedBuild = patched ? inspection?.BuildId : null;
+            SavePreferences();
+            ShowNotice(result.Title + ".", "Check");
+            if (reopen)
+            {
+                try { target.Launch(); }
+                catch (Win32Exception ex) { ShowNotice(result.Title + ", but Bongo Cat could not start. " + ex.Message, "Error"); }
+            }
         });
     }
 
-    private async Task RefreshAfterWriteAsync(string success)
-    {
-        try { await InspectSelectionAsync(true, false); ShowNotice(success, "Check"); }
-        catch (Exception ex)
-        {
-            AddEntry("Post-installation check failed", ex.Message, "Error");
-            ShowNotice(success + " The installation could not be rechecked. See Activity.", "Error");
-        }
-    }
-
-    private void LaunchGame(GameInstall target)
-    {
-        try { target.Launch(); AddEntry("Game launch requested", target.Exe, "Check"); }
-        catch (Exception ex)
-        {
-            AddEntry("Game launch failed", ex.Message, "Error");
-            ShowNotice("The file operation finished. Bongo Cat could not launch. " + ex.Message, "Error");
-        }
-    }
+    private async Task<bool> ConfirmForceAsync() => await Dispatcher.InvokeAsync(() => Confirm("Bongo Cat is still open",
+        "It didn't close when asked. Ending it now can lose pets from up to the last minute.", null, "End game"));
 
     private async void ToolClick(object sender, RoutedEventArgs e)
     {
-        var key = (string)((Button)sender).Tag;
-        var target = game;
-        if (key == "check")
+        switch ((string)((Button)sender).Tag)
         {
-            var source = PickDll("Check a game DLL");
-            if (source is null) return;
-            await RunAsync("Checking DLL", async () =>
-            {
-                var report = await Engine.InspectAsync(source);
-                var state = report.Verified ? "Verified auto-claim patch" : report.Patched ? "Recognized patch available to update" : "Compatible original DLL";
-                var summary = report.Timing is { } t ? $"{state}. Checks every {t.Interval} s, with normal and emote delays of {t.Normal} s and {t.Emote} s." : state + ".";
-                AddEntry(state, source + Environment.NewLine + summary, "Check");
-                ShowNotice(summary, "Check");
-            });
-            return;
-        }
-        if (key == "build")
-        {
-            if (ReadTiming() is not { } timing) return;
-            var source = PickDll("Choose a source game DLL");
-            if (source is null) return;
-            var output = SaveDll("Save the patched DLL", "Assembly-CSharp.patched.dll");
-            if (output is null) return;
-            await RunAsync("Building patched copy", async () =>
-            {
-                PatchEngine.CheckExportDestination(output);
-                var result = await Task.Run(() => Engine.PatchAsync(source, output, timing));
-                if (result.Backup is not null) AddEntry("Original DLL backed up", result.Backup, "Check");
-                Complete("Patched DLL saved and verified", output);
-            });
-            return;
-        }
-        if (target is null) return;
-        switch (key)
-        {
-            case "export":
-                var output = SaveDll("Export the installed DLL", "Assembly-CSharp.dll");
-                if (output is null) return;
-                await RunAsync("Exporting installed DLL", async () =>
-                {
-                    PatchEngine.CheckExportDestination(output);
-                    await Task.Run(() => PatchEngine.ExportAsync(target.Dll, output));
-                    Complete("Installed DLL exported", output);
-                });
+            case "shortcut":
+                Try("Creating the shortcut", () => Complete("Desktop shortcut created", Shortcut.CreateOnDesktop()));
                 break;
-            case "install":
             case "restore":
-                var restore = key == "restore";
-                var source = restore ? backup : PickDll("Choose a verified patched DLL");
-                if (source is null) return;
-                if (restore && !ConfirmRestore(source)) return;
-                await RunAsync(restore ? "Restoring original DLL" : "Installing patched DLL", async () =>
-                {
-                    var result = await Task.Run(() => Engine.InstallAsync(source, target.Dll, restore, target.CloseForWriteAsync));
-                    if (result.Backup is not null) AddEntry("Original DLL backed up", result.Backup, "Check");
-                    var title = restore ? "Original DLL restored" : "Patched DLL installed";
-                    AddEntry(title, source, "Check");
-                    await RefreshAfterWriteAsync(title + ".");
-                    if (!restore && preferences.LaunchAfter) LaunchGame(target);
-                });
+                if (Confirm("Restore the original DLL?", "Auto-claim will be turned off. A running game closes first and reopens afterwards.",
+                    Backup, "Restore")) await RestoreAsync();
                 break;
-            case "launch":
-                await RunAsync("Relaunching Bongo Cat", async () =>
-                {
-                    await target.CloseForWriteAsync();
-                    target.Launch();
-                    Complete("Game launch requested", target.Exe);
-                });
+            case "cleanup":
+                await CleanUpAsync();
+                break;
+            case "verify":
+                Try("Opening Steam", GameInstall.VerifyWithSteam);
+                break;
+            case "check":
+                if (PickDll("Check a game DLL") is { } file) await CheckDllAsync(file);
+                break;
+            case "build":
+                await BuildCopyAsync();
                 break;
         }
+    }
+
+    private async Task CleanUpAsync()
+    {
+        var old = OldBackups;
+        if (old.Length == 0 || !Confirm("Clean up old backups?", "These belong to earlier game builds or are unreadable, so they can't restore the installed one. They go to the Recycle Bin.",
+            string.Join(Environment.NewLine, old.Select(file => Path.GetFileName(file.Path))), "Move to Recycle Bin")) return;
+        await RunAsync("Cleaning up backups", async () =>
+        {
+            await Task.Run(() =>
+            {
+                foreach (var file in old) FileSystem.DeleteFile(file.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+            });
+            await InspectGameAsync(adoptOptions: false, log: false);
+            Complete($"{old.Length} old backup{(old.Length == 1 ? "" : "s")} moved to the Recycle Bin", string.Join(Environment.NewLine, old.Select(file => file.Path)));
+        });
+    }
+
+    private Task CheckDllAsync(string file) => RunAsync("Checking DLL", async () =>
+    {
+        var summary = Cli.Describe(await Task.Run(() => PatchEngine.Inspect(file)));
+        AddEntry("DLL checked", summary + Environment.NewLine + file, "Check");
+        ShowNotice(Path.GetFileName(file) + ": " + summary, "Check", stay: true);
+    });
+
+    private async Task BuildCopyAsync()
+    {
+        if (ReadOptions().Options is not { } options || PickDll("Choose a game DLL to patch") is not { } source) return;
+        var dialog = new SaveFileDialog { Title = "Save the patched copy", Filter = "Game assemblies (*.dll)|*.dll", DefaultExt = ".dll",
+            FileName = "Assembly-CSharp.patched.dll", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+        if (dialog.ShowDialog(this) != true) return;
+        var managed = game?.Managed;
+        await RunAsync("Building patched copy", async () =>
+        {
+            await Task.Run(() => PatchEngine.BuildCopyAsync(source, dialog.FileName, options, managed));
+            Complete("Patched copy saved", dialog.FileName);
+        });
     }
 
     private string? PickDll(string title)
     {
-        var dialog = new OpenFileDialog { Title = title, Filter = "Game assemblies (*.dll)|*.dll", CheckFileExists = true,
-            InitialDirectory = game is null ? "" : Path.GetDirectoryName(game.Dll)! };
+        var dialog = new OpenFileDialog { Title = title, Filter = "Game assemblies and backups (*.dll;*.bak)|*.dll;*.bak", CheckFileExists = true,
+            InitialDirectory = game?.Managed ?? "" };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
-    private string? SaveDll(string title, string filename)
+    private bool Confirm(string heading, string message, string? detail, string confirm)
     {
-        var dialog = new SaveFileDialog { Title = title, Filter = "Game assemblies (*.dll)|*.dll", DefaultExt = ".dll",
-            FileName = filename, OverwritePrompt = true, InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
-        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
-    }
-
-    private bool ConfirmRestore(string source)
-    {
-        var dialog = new RestoreDialog(source) { Owner = this };
+        var dialog = new ConfirmDialog(heading, message, detail, confirm) { Owner = this };
         dialog.SourceInitialized += (_, _) => TintCaption(dialog);
         return dialog.ShowDialog() == true;
+    }
+
+    private void Try(string title, Action action)
+    {
+        try { action(); }
+        catch (Exception ex)
+        {
+            AddEntry(title + " failed", Cli.Explain(ex), "Error");
+            ShowNotice(Cli.Explain(ex), "Error");
+        }
     }
 
     private void Complete(string title, string detail) { AddEntry(title, detail, "Check"); ShowNotice(title + ".", "Check"); }
@@ -408,17 +504,26 @@ public partial class MainWindow : Window
         EmptyActivity.Visibility = Visibility.Collapsed;
     }
 
-    private void ShowNotice(string message, string kind)
+    /// <summary>Confirmations disappear on their own. Errors stay until dismissed.</summary>
+    private void ShowNotice(string message, string kind, bool stay = false)
     {
         NoticeIcon.Data = IconFor(kind == "Check" ? "Check" : "Info");
         NoticeIcon.Stroke = BrushFor(kind == "Error" ? "Error" : "Mint");
-        Notice.Background = new SolidColorBrush(kind == "Error" ? Color.FromRgb(59, 41, 39) : Color.FromRgb(27, 50, 47));
+        Notice.Background = new SolidColorBrush(kind == "Error" ? Color.FromRgb(92, 50, 43) : Color.FromRgb(31, 79, 76));
         NoticeText.Text = message;
         NoticeText.ToolTip = message;
         Notice.Visibility = Visibility.Visible;
+        noticeTimer.Stop();
+        if (kind == "Check" && !stay) noticeTimer.Start();
     }
 
-    private void DismissClick(object sender, RoutedEventArgs e) => Notice.Visibility = Visibility.Collapsed;
+    private void HideNotice()
+    {
+        noticeTimer.Stop();
+        Notice.Visibility = Visibility.Collapsed;
+    }
+
+    private void DismissClick(object sender, RoutedEventArgs e) => HideNotice();
 
     private void CopyClick(object sender, RoutedEventArgs e)
     {
@@ -431,6 +536,16 @@ public partial class MainWindow : Window
         catch (ExternalException) { ShowNotice("The clipboard is busy. Try copying again.", "Error"); }
     }
 
+    private void SavePreferences()
+    {
+        preferences.Options = ReadOptions().Options ?? preferences.Options;
+        try { preferences.Save(settingsFile); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AddEntry("Preferences were not saved", ex.Message, "Error");
+        }
+    }
+
     private void WindowClosing(object? sender, CancelEventArgs e)
     {
         if (busy)
@@ -440,14 +555,12 @@ public partial class MainWindow : Window
             ShowNotice("Finishing the current operation before closing.", "Info");
             return;
         }
-        if (!preferencesChanged) return;
-        preferences.Timing = ReadTiming() ?? preferences.Timing;
-        try { preferences.Save(settingsFile); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            MessageBox.Show(this, "Windows could not save your preferences. " + ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information);
-        }
+        SavePreferences();
     }
 
-    private void WindowClosed(object? sender, EventArgs e) => engine?.Dispose();
+    private void WindowClosed(object? sender, EventArgs e)
+    {
+        watchTimer.Stop();
+        noticeTimer.Stop();
+    }
 }
